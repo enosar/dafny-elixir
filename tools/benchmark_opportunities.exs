@@ -75,7 +75,7 @@ defmodule Opportunity.Measure do
       baseline = variant(entry.baseline, entry.expected, entry.id <> ":generated")
       candidate = variant(entry.candidate, entry.expected, entry.id <> ":prototype")
       Map.merge(common, %{baseline_us: baseline.us, candidate_us: candidate.us,
-        speedup: baseline.us / max(candidate.us, 0.000001),
+        speedup: baseline.us / candidate.us,
         baseline_reductions: baseline.reductions, candidate_reductions: candidate.reductions,
         baseline_repetitions: baseline.repetitions, candidate_repetitions: candidate.repetitions,
         trials: @trials})
