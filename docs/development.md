@@ -225,6 +225,17 @@ arguments, multiple output heads, reversed concatenation and different guards
 retain the original lowering. Helpers requiring more than 255 BEAM arguments
 also retain it. Ghost arguments remain erased.
 
+Structural filters/filter-maps also match this empty base followed by a
+conditional whose retained branch prepends exactly one element to the same
+unit-tail self call and whose discarded branch is just that call. Either
+predicate polarity is supported. Predicate and mapped head may read only the
+current head and remaining length from the sequence, including in closures;
+the entire suffix must not escape even through a deferred closure. Both branch
+calls must leave every other runtime argument unchanged. Recursive function
+references in the predicate/head, binding/ghost-only guards, nonunit or unequal
+tails and helper arity overflow retain ordinary lowering. No function name has
+special meaning and no source algorithm or extern trust policy is changed.
+
 For matches, the public function still accepts/returns tuple-backed sequences.
 A private tail-recursive helper traverses the original tuple by index, evaluates
 each head once in source order, accumulates a native list and converts once at
@@ -233,12 +244,39 @@ the value ABI or relaxing checked runtime helpers. Callback exceptions/effects
 are not hoisted, duplicated or reordered. This is not general loop/fold lowering,
 automatic fusion, native algorithm substitution or a hot-code-upgrade protocol.
 
+For filters the helper evaluates the predicate exactly once, then evaluates
+the mapped head only in the retained branch, before the next predicate.
+The inverted shape swaps branches without negating the predicate. Callback
+effects/exceptions and closure captures therefore retain the ordinary
+expression order; discarded heads are never runtime-evaluated eagerly.
+
 The sequence regression gate checks values, callback order/failure, closures,
 adjacent nonmatching forms and reductions scaling rather than elapsed-time limits:
 
 ```sh
 nix develop --command python3 tests/check_sequences.py
+nix develop --command python3 tests/check_filters.py
 ```
+
+The filter gate verifies `examples/optimization/FilterKernels.dfy`, compares
+independent expectations with the official Python backend and generated Elixir,
+and exercises actual native callbacks, opt-in extern predicate/head calls and
+exception traces, captured cursors, strict values, invalid inputs, nearby
+nonmatches and the 253-argument fallback.
+It also retains proof/type-failure publication checks. Fresh-process median
+reductions at 128/512 elements guard selection (all/none), mapped/inverted
+selection and existing map scaling with a loose 8x bound, never a time limit.
+`tests/check.py`, and therefore `nix flake check`, runs both gates.
+
+Reproducible filter measurement entrypoints after `tools/compile.py
+examples/optimization/FilterKernels.dfy --output /tmp/filters.ex` are
+`DafnyElixir.M_FilterKernels.df_Select(tuple, predicate)`,
+`df_Choose(predicate, tuple, mapper)`, `df_Inverted(predicate, mapper, tuple)`
+and `df_GhostChoose(tuple, predicate, mapper)`; the ghost argument is erased.
+The unchanged real application kernel is
+`DafnyElixir.M_TelemetryFiltering.df_Keep(tuple, threshold)`.
+Compare exact outputs before collecting measurements; the gate reports only
+reductions and makes no elapsed-time speedup claim.
 
 Measure the actual generated map against native tuple-in/tuple-out mapping:
 

@@ -49,6 +49,9 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
           body = Ast.Remote(binding.Module, binding.Name, arguments);
         } else if (SequenceRecursion.Match(function) is { } recursion) {
           (body, kernel) = EmitSequenceMap(arguments, recursion);
+        } else if (SequenceFilter.Match(function) is { } filter) {
+          (body, kernel) = EmitSequenceMap(arguments,
+            new SequenceRecursionPlan(filter.Sequence, filter.Element), filter);
         } else {
           body = Expr(function.Body!);
         }
@@ -63,15 +66,19 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
   }
 
   private (AstTerm Body, AstTerm Kernel) EmitSequenceMap(
-    List<AstTerm> arguments, SequenceRecursionPlan recursion) {
-    var name = "__dafny_sequence_map_" + nextSequenceKernel++;
+    List<AstTerm> arguments, SequenceRecursionPlan recursion, SequenceFilterPlan? filter = null) {
+    var name = (filter == null ? "__dafny_sequence_map_" : "__dafny_sequence_filter_") + nextSequenceKernel++;
     var index = Fresh();
     var size = Fresh();
     var accumulator = Fresh();
     AstTerm element;
+    AstTerm? predicate = null;
     sequenceCursor = new SequenceCursor(recursion.Sequence, index, size);
     try {
       element = Expr(recursion.Element);
+      if (filter != null) {
+        predicate = Expr(filter.Predicate);
+      }
     } finally {
       sequenceCursor = null;
     }
@@ -94,8 +101,19 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
     next[^1] = Ast.List(Ast.Call("|", element, accumulator));
     var finish = Ast.Remote(":erlang", "list_to_tuple",
       [Ast.Remote(":lists", "reverse", [accumulator])]);
+    AstTerm step = Ast.Call(name, next);
+    if (filter != null) {
+      var skipped = (AstTerm[])next.Clone();
+      skipped[^1] = accumulator;
+      var skip = Ast.Call(name, skipped);
+      // Do not negate the predicate: exchanging branches preserves the ordinary
+      // conditional's behavior even for foreign callback return values.
+      step = Ast.Call("if", predicate!, Ast.Keyword(
+        ("do", filter.KeepWhenTrue ? step : skip),
+        ("else", filter.KeepWhenTrue ? skip : step)));
+    }
     var body = Ast.Call("if", Ast.Call("===", index, size),
-      Ast.Keyword(("do", finish), ("else", Ast.Call(name, next))));
+      Ast.Keyword(("do", finish), ("else", step)));
     var kernel = Ast.Call("defp", Ast.Call(name, parameters), Ast.Keyword(("do", body)));
     return (Ast.Call(name, initial), kernel);
   }
