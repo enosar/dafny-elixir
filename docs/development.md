@@ -292,6 +292,91 @@ seven fresh-process trials after warmup. Kernel clocks exclude VM startup,
 input construction and correctness checks; timings are observations, not CI
 thresholds or a compiler-wide speedup claim.
 
+### Scalar suffix cursors
+
+Scalar `int`/`bool` recursion with an outer `|xs| == 0` or `|xs| == 1`
+base case can also use a private tuple/index/size helper. The original expression
+tree is retained: subtraction, right-associated sums, short-circuit booleans,
+let-bound recursive results, and opaque calls before/after recursion are not
+reassociated into a fold. This includes the actual `TelemetrySummary.Sum`,
+`Minimum` and `Maximum` definitions, without editing their source algorithms.
+The helper need not be tail recursive and does not promise constant stack.
+
+Only `xs[0]`, `|xs|`, and direct self calls on `xs[1..]` (optionally ending at
+`|xs|`) may reference the sequence. All other runtime arguments must be unchanged
+variables. Commuted length equality, any sequence-argument position, erased ghost
+arguments and multiple direct tail references are accepted; each tail reference
+still evaluates independently. Actual recursion is required, and the base branch
+must not recurse. Whole-sequence escapes, other indexes/slices, changed arguments,
+noncanonical guards, first-class self references and self recursion inside lambdas
+retain ordinary lowering. Helpers adding two arguments must fit the BEAM 255-argument
+limit; public exports and tuple ABI are unchanged.
+
+For base-one functions, an empty native input executes the **original** ordinary
+expression, preserving callbacks and the established checked slice/index error.
+Caching length does not waive runtime checks or source preconditions. These are
+targeted suffix-copy removals, not arithmetic reassociation, general recursion
+fusion, compiler verification, or an exception-policy change.
+
+The Nix compiler gate includes source proof, independent expected/official-Python/
+native values, real telemetry kernels, callback/exception/closure ordering,
+base-one invalid-empty paths, adjacent nonmatches, arity boundaries and 128/512
+median-reductions guards (no wall-time assertions). Run it independently:
+
+```sh
+nix develop --command python3 tests/check_scalar_traversal.py
+```
+
+For kernel measurements, compile `examples/optimization/ScalarKernels.dfy`; invoke
+`DafnyElixir.M_TelemetrySummary.df_Sum/1`, `df_Minimum/1`, `df_Maximum/1`,
+`DafnyElixir.M_ScalarKernels.df_Subtract/1` and `df_LetTail/1` on tuple inputs.
+The real telemetry end-to-end entrypoint remains unchanged. No timing improvement
+is claimed without a same-input before/after measurement.
+
+## Checked tuple slicing
+
+`DafnyElixir.Runtime.seq_slice/3` retains the tuple ABI, exact integer/bound
+validation and established `ArgumentError` message. Empty slices return `{}`;
+full slices return the original tuple. Other windows of at least 64 elements
+covering at least half the input use native tuple-to-list conversion,
+`:lists.nthtail/2`, a bounded `:lists.sublist/2` for non-tail windows, and one
+list-to-tuple conversion. Suffixes reuse the converted list tail without copying
+it into another intermediate list. Smaller or sparse windows still select only
+their requested elements by index, rather than copying a giant tuple to obtain
+a tiny result. The cutoff is a conservative experimental shape strategy, not a
+measured universal crossover or a source-algorithm rewrite; repeated recursive
+tail slicing still has quadratic total copying.
+
+The slice gate verifies `examples/optimization/SliceKernels.dfy` through the
+normal audited compiler path, then exercises actual generated and native
+entrypoints. It covers every valid range for all sequences of length 0–5 over
+`[-1, 0, true]`, adjacent invalid integer bounds, noninteger bounds/non-tuples,
+both sides of the shape cutoffs, tiny windows in a large tuple, nested values
+and closures whose effects/exceptions remain deferred until invocation. It runs
+inside `tests/check.py`, hence inside the Nix compiler gate; run it alone with:
+
+```sh
+nix develop --command python3 tests/check_slices.py
+```
+
+For measurements, compile the fixture without changing its source algorithm:
+
+```sh
+nix develop --command python3 tools/build_backend.py
+nix develop --command python3 tools/compile.py \
+  examples/optimization/SliceKernels.dfy --output /tmp/slice-kernels.ex
+```
+
+Load that generated library in a fresh Elixir VM (`elixir -r
+/tmp/slice-kernels.ex ...`). The generated kernel entrypoints are
+`DafnyElixir.M_SliceKernels.df_Window(tuple, first, limit)` and
+`DafnyElixir.M_SliceKernels.df_Tail(tuple, first)`; the native checked kernel is
+`DafnyElixir.Runtime.seq_slice(tuple, first, limit)`. A native tuple-I/O reference
+is `Tuple.to_list(tuple) |> Enum.slice(first, limit - first) |> List.to_tuple()`.
+Measure large suffixes, broad interiors/prefixes and tiny windows separately,
+with setup/checks outside the kernel clock. No wall-time or reduction thresholds
+are added to the semantic gate, and no speedup is claimed before measurement.
+
 ## What is proved
 
 Dafny proves contracts about the **Dafny source**, assuming its preconditions and

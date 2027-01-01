@@ -38,12 +38,26 @@ defmodule DafnyElixir.Runtime do
     cond do
       first == limit -> {}
       first == 0 and limit == tuple_size(xs) -> xs
-      true -> List.to_tuple(for index <- first..(limit - 1), do: elem(xs, index))
+      true -> slice_window(xs, first, limit, tuple_size(xs))
     end
   end
 
   def seq_slice(_, _, _),
     do: raise(ArgumentError, "Dafny sequence slice must satisfy 0 <= lo <= hi <= length")
+
+  defp slice_window(xs, first, limit, size) do
+    count = limit - first
+
+    # Bulk conversion pays for the whole tuple, so reserve it for wide windows.
+    # Tiny or sparse windows only read the elements they actually return.
+    if count >= 64 and count >= size - count do
+      suffix = :lists.nthtail(first, Tuple.to_list(xs))
+      values = if limit == size, do: suffix, else: :lists.sublist(suffix, count)
+      List.to_tuple(values)
+    else
+      List.to_tuple(for index <- first..(limit - 1), do: elem(xs, index))
+    end
+  end
 
   def seq_concat({}, ys) when is_tuple(ys), do: ys
   def seq_concat(xs, {}) when is_tuple(xs), do: xs

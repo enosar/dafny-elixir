@@ -14,6 +14,8 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
   private int nextSequenceKernel;
   private SequenceCursor? sequenceCursor;
   private sealed record SequenceCursor(IVariable Sequence, AstTerm Index, AstTerm Size);
+  private ScalarCallCursor? scalarCallCursor;
+  private sealed record ScalarCallCursor(Function Function, string Name, AstTerm[] Arguments);
   private const string Runtime = "DafnyElixir.Runtime";
 
   private static Unsupported Fail(INode node, string description) => new(node.Origin, description);
@@ -52,6 +54,8 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
         } else if (SequenceFilter.Match(function) is { } filter) {
           (body, kernel) = EmitSequenceMap(arguments,
             new SequenceRecursionPlan(filter.Sequence, filter.Element), filter);
+        } else if (SequenceRecursion.MatchScalar(function) is { } scalar) {
+          (body, kernel) = EmitScalarSequence(function, arguments, scalar);
         } else {
           body = Expr(function.Body!);
         }
@@ -116,6 +120,44 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
       Ast.Keyword(("do", finish), ("else", step)));
     var kernel = Ast.Call("defp", Ast.Call(name, parameters), Ast.Keyword(("do", body)));
     return (Ast.Call(name, initial), kernel);
+  }
+
+  private (AstTerm Body, AstTerm Kernel) EmitScalarSequence(
+    Function function, List<AstTerm> arguments, ScalarSequenceRecursionPlan recursion) {
+    var name = "__dafny_sequence_scalar_" + nextSequenceKernel++;
+    var index = Fresh();
+    var size = Fresh();
+    var parameters = new AstTerm[arguments.Count + 2];
+    arguments.CopyTo(parameters);
+    parameters[^2] = index;
+    parameters[^1] = size;
+    var next = (AstTerm[])parameters.Clone();
+    next[^2] = Ast.Call("+", index, Ast.Int(1));
+
+    // A base-one source evaluates its original invalid-empty path, including
+    // any callbacks before the checked head/slice failure.
+    var empty = recursion.BaseLength == 1 ? Expr(function.Body!) : null;
+    AstTerm body;
+    sequenceCursor = new SequenceCursor(recursion.Sequence, index, size);
+    scalarCallCursor = new ScalarCallCursor(function, name, next);
+    try {
+      body = Expr(function.Body!);
+    } finally {
+      scalarCallCursor = null;
+      sequenceCursor = null;
+    }
+    var initial = (AstTerm[])parameters.Clone();
+    initial[^2] = Ast.Int(0);
+    var start = Ast.Call(name, initial);
+    if (empty != null) {
+      start = Ast.Call("if", Ast.Call("===", size, Ast.Int(0)),
+        Ast.Keyword(("do", empty), ("else", start)));
+    }
+    var wrapper = Ast.Invoke(Lambda([size], start),
+      [Call("seq_length", Variable(recursion.Sequence))]);
+    var kernel = Ast.Call("defp", Ast.Call(name, parameters),
+      Ast.Keyword(("do", Ast.Block([Use(parameters), body]))));
+    return (wrapper, kernel);
   }
 
   private static List<ModuleDefinition> ModulePath(ModuleDefinition module) {
@@ -367,6 +409,9 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
       case FunctionCallExpr call:
         if (!functions.Contains(call.Function) || call.Function.IsGhost || call.IsByMethodCall) {
           throw Fail(call, "call to a function outside the supported pure library");
+        }
+        if (scalarCallCursor is { } scalar && ReferenceEquals(call.Function, scalar.Function)) {
+          return Ast.Call(scalar.Name, scalar.Arguments);
         }
         var arguments = call.Args.Where((_, i) => !call.Function.Ins[i].IsGhost).Select(Expr);
         return Ast.Remote(ModuleName(call.Function.EnclosingClass.EnclosingModuleDefinition), "df_" + call.Function.Name, arguments);

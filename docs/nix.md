@@ -68,10 +68,12 @@ nix flake check --print-build-logs
 
 `checks.x86_64-linux.compiler` runs `python3 tests/check.py`, including proof,
 compiler, Python/Elixir execution, native interoperability, structural sequence
-map/filter behavior and reductions-scaling checks, and all twenty
+map/filter behavior and reductions-scaling checks, scalar suffix-cursor
+regressions (`tests/check_scalar_traversal.py`), the checked
+[tuple-slicing gate](development.md#checked-tuple-slicing) and all twenty
 [paired Mix projects](../examples/paired/README.md). The targeted filter gate can
-also run as `nix develop --command python3 tests/check_filters.py`. Both use the
-same toolchain as `devShells.x86_64-linux.default`. The build runs in a
+also run as `nix develop --command python3 tests/check_filters.py`. It uses the same
+toolchain as `devShells.x86_64-linux.default`. The build runs in a
 writable clean source copy with temporary home, .NET CLI and NuGet cache
 locations. Local `bin`, `obj`, `generated`, `__pycache__`, `.tools` and `.git`
 content is excluded. Test execution needs neither network nor secrets; fetching
