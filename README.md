@@ -1,3 +1,5 @@
+**Experimental software. Not production-ready. Support is incomplete, and verified Dafny source is not proof that this compiler generates correct Elixir.**
+
 # Dafny → Elixir
 
 A private experiment: compile verified Dafny pure decision logic into native
@@ -5,6 +7,10 @@ Elixir. The official Dafny 4.11.0 frontend resolves, type-checks and verifies th
 source; a C# compiler plugin walks that typed AST and emits Elixir. It is not a
 regex translator, a Dafny prover written in Elixir, or an Elixir verification tool.
 No Python, Go or .NET process is needed to execute the generated library on BEAM.
+
+This project started as an experiment for an agent orchestrator the author is
+working on, bringing verified policy, state-transition and recovery logic into an
+Elixir system.
 
 The motivating example is checkpoint recovery: accept only an eligible request,
 reject stale or mismatched claims, and never accept a second resume when the
@@ -158,3 +164,10 @@ This repository does not change or replace thinkingsand's Lean proofs or runtime
 The upstream extension points are [IExecutableBackend](https://github.com/dafny-lang/dafny/blob/v4.11.0/Source/DafnyCore/Plugins/IExecutableBackend.cs)
 and [PluginConfiguration](https://github.com/dafny-lang/dafny/blob/v4.11.0/Source/DafnyCore/Plugins/PluginConfiguration.cs).
 The pinned source revision is `fcb2042d6d043a2634f0854338c08feeaaaf4ae2`.
+
+## License
+
+Copyright 2027 Erik Nosar.
+
+Licensed under the [Apache License, Version 2.0](LICENSE). External dependencies,
+including Dafny, .NET and Elixir, retain their own licenses.
