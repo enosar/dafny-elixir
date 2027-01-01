@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>DafnyElixir</AssemblyName>
+    <RootNamespace>DafnyElixir</RootNamespace>
+    <DafnyHome Condition="'$(DafnyHome)' == ''">$(DAFNY_HOME)</DafnyHome>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="DafnyCore"><HintPath>$(DafnyHome)/DafnyCore.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="DafnyPipeline"><HintPath>$(DafnyHome)/DafnyPipeline.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Boogie.Core"><HintPath>$(DafnyHome)/Boogie.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Boogie.BaseTypes"><HintPath>$(DafnyHome)/Boogie.BaseTypes.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Boogie.ExecutionEngine"><HintPath>$(DafnyHome)/Boogie.ExecutionEngine.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.CommandLine"><HintPath>$(DafnyHome)/System.CommandLine.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="OmniSharp.Extensions.LanguageProtocol"><HintPath>$(DafnyHome)/OmniSharp.Extensions.LanguageProtocol.dll</HintPath><Private>false</Private></Reference>
+    <EmbeddedResource Include="../../runtime/dafny_elixir_runtime.ex" LogicalName="DafnyElixir.Runtime.ex" />
+  </ItemGroup>
+  <Target Name="RequireDafnyHome" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(DafnyHome)/DafnyCore.dll')" Text="Set DafnyHome (or DAFNY_HOME) to the pinned Dafny 4.11.0 bundle directory." />
+  </Target>
+</Project>
