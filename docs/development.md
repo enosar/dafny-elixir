@@ -211,6 +211,49 @@ results and native lifecycle assertions, preserving expected failure diagnostics
 Printed host wall times include VM startup and are not benchmark claims or flaky
 timing assertions. See the [feature-stress modes](../examples/paired/README.md#native-elixir-feature-stress).
 
+## Indexed sequence-recursion lowering
+
+The compiler recognizes a conservative structural map, independent of its name:
+an empty-sequence test returning `[]`, otherwise a singleton head concatenated
+with a call to the same function on `xs[1..]`. The sequence parameter can appear
+in any argument position; other runtime arguments must be unchanged variables.
+Commuted zero equality and the explicit slice upper bound `|xs|` also match.
+
+The head may read `xs[0]` or `|xs|`, including inside captured closures, but may
+not expose the whole current sequence or select another index/slice. Changed
+arguments, multiple output heads, reversed concatenation and different guards
+retain the original lowering. Helpers requiring more than 255 BEAM arguments
+also retain it. Ghost arguments remain erased.
+
+For matches, the public function still accepts/returns tuple-backed sequences.
+A private tail-recursive helper traverses the original tuple by index, evaluates
+each head once in source order, accumulates a native list and converts once at
+the end. This removes repeated tail-slice/concatenation copies without changing
+the value ABI or relaxing checked runtime helpers. Callback exceptions/effects
+are not hoisted, duplicated or reordered. This is not general loop/fold lowering,
+automatic fusion, native algorithm substitution or a hot-code-upgrade protocol.
+
+The sequence regression gate checks values, callback order/failure, closures,
+adjacent nonmatching forms and reductions scaling rather than elapsed-time limits:
+
+```sh
+nix develop --command python3 tests/check_sequences.py
+```
+
+Measure the actual generated map against native tuple-in/tuple-out mapping:
+
+```sh
+nix develop --command python3 tools/benchmark_sequences.py
+```
+
+For a before/after comparison, retain a generated telemetry library from the
+earlier compiler and pass `--baseline /path/to/previous.ex`. The benchmark uses
+the same source algorithm and pinned environment, but loads the baseline in a
+separate VM to avoid module replacement. It verifies exact results and reports
+seven fresh-process trials after warmup. Kernel clocks exclude VM startup,
+input construction and correctness checks; timings are observations, not CI
+thresholds or a compiler-wide speedup claim.
+
 ## What is proved
 
 Dafny proves contracts about the **Dafny source**, assuming its preconditions and

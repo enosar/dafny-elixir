@@ -18,7 +18,7 @@ syntax are separate axes; see the [Elixir feature rationale](elixir-support.md).
 | Pure functions and predicates | Supported | This is the first verified decision-logic target. |
 | Generic pure functions and datatypes | Supported in the tested value subset | Preserve equality, default-value and parameter constraints; not every possible type argument is supported. |
 | Inductive constructors, discriminators, destructors and matching | Supported | Tagged tuples preserve constructor identity and compiled fields. |
-| Sequences: display, length, index, slice, concat, update, membership | Supported | Tuple representation and explicit runtime bounds; not Elixir list semantics. |
+| Sequences: display, length, index, slice, concat, update, membership | Supported | Tuple ABI and explicit bounds retained. [Structural map recursion](development.md#indexed-sequence-recursion-lowering) uses indexed private kernels; other forms keep their existing lowering. |
 | Conditionals, arithmetic, comparisons, exact `let`, record updates | Supported | Guard order, evaluation laziness and state projection are covered by native cases. |
 | Ghost proofs, arguments and fields | Verified and erased | Ghost values must never be read as runtime data. |
 | Modules and qualified calls within one source | Supported | Uses resolved declarations, not textual name matching. |
