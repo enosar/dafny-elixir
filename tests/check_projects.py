@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from time import perf_counter
 
 sys.dont_write_bytecode = True
 
@@ -25,9 +26,11 @@ from project_cases import (
     retry_schedule, round_robin, telemetry_pipeline,
 )
 from project_cases.common import integer
+from project_stress_cases import stress_inputs
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECTS = ROOT / "examples/paired"
+FEATURE_MODES = ("capture_pipe", "lazy_stream", "protocol_macro", "tasks", "supervised_restart")
 
 
 def invoice_expected(value):
@@ -167,6 +170,30 @@ PROJECT_CASES = (
 )
 
 
+def feature_stress(project: Path, cases: list[dict], payload: Path, label: str) -> tuple[int, float]:
+    expected = [
+        {"id": f"{case['id']}|{mode}", "input": case["input"], "expected": case["expected"]}
+        for mode in FEATURE_MODES for case in cases
+    ]
+    started = perf_counter()
+    result = run(["mix", "run", "--no-compile", ROOT / "tests/project_feature_runner.exs", payload],
+                 cwd=project)
+    seconds = perf_counter() - started
+    # Intentional worker failures are asserted by the host, not hidden. Keep
+    # their native diagnostics in CI logs without polluting JSON observations.
+    if result.stderr:
+        print(result.stderr, file=sys.stderr, end="")
+    observed = observations(result, expected, f"{label}/native-features")
+    for case in expected:
+        require(json.dumps(case["expected"], sort_keys=True)
+                == json.dumps(observed[case["id"]], sort_keys=True),
+                f"{label} feature mismatch for {case['id']}: input={case['input']!r}; "
+                f"expected={case['expected']!r}; observed={observed[case['id']]!r}")
+    print(f"Feature stress {label}: {len(expected)} exact results across {len(FEATURE_MODES)} modes; "
+          f"host wall {seconds:.3f}s (includes VM startup)")
+    return len(expected), seconds
+
+
 def run_projects(scratch: Path, *, project_names: list[str] | None = None) -> None:
     """Exercise selected pairs with an already-built backend; default is all pairs."""
     requested = set(project_names or ())
@@ -177,7 +204,8 @@ def run_projects(scratch: Path, *, project_names: list[str] | None = None) -> No
     destination = Path(scratch) / "paired-projects"
     destination.mkdir(parents=True)
     shutil.copyfile(PROJECTS / "runner.exs", destination / "runner.exs")
-    total = rejected = 0
+    total = rejected = feature_total = feature_rejected = 0
+    feature_seconds = 0.0
     for name, inputs, expected in selected:
         pair = destination / name
         shutil.copytree(PROJECTS / name, pair,
@@ -188,8 +216,18 @@ def run_projects(scratch: Path, *, project_names: list[str] | None = None) -> No
                  for index, value in enumerate(inputs())]
         payload = "".join(json.dumps({"id": case["id"], "input": case["input"]}) + "\n"
                           for case in cases)
+        stressed = [
+            {"id": f"{name}:stress:{index}", "input": value, "expected": expected(value)}
+            for index, value in enumerate(stress_inputs(name))
+        ]
+        stress_payload = pair / "feature-inputs.jsonl"
+        stress_payload.write_text(
+            "".join(json.dumps({"id": case["id"], "input": case["input"]}) + "\n"
+                    for case in stressed), encoding="utf-8")
         for implementation in ("elixir", "dafny"):
             project = pair / implementation
+            shutil.copyfile(ROOT / "tests/project_feature_host.ex",
+                            project / "lib/project_feature_host.ex")
             # Explicit dev compilation proves the published project works without
             # test-only modules; ExUnit independently executes its acceptance suite.
             run(["mix", "compile", "--warnings-as-errors"], cwd=project)
@@ -203,13 +241,22 @@ def run_projects(scratch: Path, *, project_names: list[str] | None = None) -> No
                         f"{name}/{implementation} mismatch for {case['id']}: "
                         f"input={case['input']!r}; expected={case['expected']!r}; "
                         f"observed={observed[case['id']]!r}")
+            count, seconds = feature_stress(project, stressed, stress_payload,
+                                            f"{name}/{implementation}")
+            feature_total += count
+            feature_seconds += seconds
         negative = sum(case["expected"]["status"] == "error" for case in cases)
         print(f"Paired {name}: {len(cases)} exact handwritten/generated/reference results "
               f"({negative} invalid inputs); both Mix/ExUnit projects passed")
         total += len(cases)
         rejected += negative
+        feature_rejected += sum(case["expected"]["status"] == "error" for case in stressed)
     print(f"Paired projects: {len(selected)} pairs / {len(selected) * 2} real Mix projects; {total} input cases, "
           f"{total * 2} implementation/reference comparisons, {rejected} invalid inputs")
+    print(f"Native feature stress: {len(selected) * 2} Mix projects; {len(FEATURE_MODES)} modes; "
+          f"{feature_total} exact implementation/reference results; "
+          f"{feature_rejected} invalid input cases per implementation; "
+          f"host wall sum {feature_seconds:.3f}s (not a benchmark)")
     print("Finite differential evidence, not a proof of Elixir equivalence or external I/O behavior.")
 
 

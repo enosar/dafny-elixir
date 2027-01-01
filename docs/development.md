@@ -204,6 +204,13 @@ bounds as specified by each model. The host's Elixir `|>` syntax orchestrates
 generated functions; Dafny composition itself uses function calls. These
 comparisons do not formally prove the handwritten Elixir, host pipelines or codecs.
 
+The paired gate additionally compiles native feature hosts into each temporary
+Mix project and compares larger/adversarial inputs through captures, lazy streams,
+protocols/macros, concurrent tasks and supervised restart. It checks complete
+results and native lifecycle assertions, preserving expected failure diagnostics.
+Printed host wall times include VM startup and are not benchmark claims or flaky
+timing assertions. See the [feature-stress modes](../examples/paired/README.md#native-elixir-feature-stress).
+
 ## What is proved
 
 Dafny proves contracts about the **Dafny source**, assuming its preconditions and

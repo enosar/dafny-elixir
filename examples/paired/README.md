@@ -67,6 +67,30 @@ The normal CI gate includes these projects:
 nix flake check --print-build-logs
 ```
 
+## Native Elixir feature stress
+
+The same comparison command also exercises every project through five native
+feature hosts, using additional deterministic adversarial and larger inputs.
+Each mode must return every complete domain result unchanged:
+
+| Mode | Native features and behavior checked |
+| --- | --- |
+| `capture_pipe` | Named captures, nested closures and functional composition |
+| `lazy_stream` | Lazy Stream pipelines, chunking/comprehensions and exactly-once evaluation |
+| `protocol_macro` | Request structs, protocol dispatch and hygienic single-evaluation macros |
+| `tasks` | Bounded unordered concurrent evaluation and explicit worker-failure isolation |
+| `supervised_restart` | Stateful GenServer calls, explicit supervised child termination/restart and counter reset |
+
+The test host is compiled into temporary project copies with warnings as errors.
+It does not replace either implementation's domain algorithms. Independent
+reference results check malformed inputs as well as valid cases; keyed receipts
+prevent unordered tasks from being compared to the wrong request.
+
+Host wall times include VM startup and all modes. They are observations, not a
+benchmark or a throughput/latency guarantee, and no timing threshold gates CI.
+These tests do not turn native macros, protocols, processes or supervision into
+generated/proved Dafny features.
+
 ## Work with an individual project
 
 To generate all ten Dafny libraries into the example projects, from the

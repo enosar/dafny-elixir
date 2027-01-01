@@ -57,7 +57,7 @@ forms express the same computation, and some have no Dafny counterpart at all.
 | Private functions and delegation | Representable; not emitted or separately exercised | Emit only if useful | Fully qualified public generated calls already work; these spellings are not necessary for source correctness. |
 | Quoted or punctuation-bearing names | Generated and tested without collisions | Keep exact names | Explicitly quoted definition heads preserve names through published-source formatting instead of lossy renaming. |
 | Native Elixir/Erlang calls | Opt-in wrappers/functions/macros/callbacks exercised | Keep explicit trust and adapters | External contracts, purity, exceptions and representations are trusted, not proved. Default compilation still rejects extern permission. |
-| Pipelines and `then`/`tap` style APIs | Native only | No dedicated code-generation requirement | Explicit calls express the same computation. Choosing pipeline syntax is an idiomatic formatting decision, not a language-support milestone. |
+| Pipelines and `then`/`tap` style APIs | Native project pipelines, captures and `then` exercised; no dedicated source lowering | No dedicated code-generation requirement | Explicit calls express the same computation. Choosing pipeline syntax is an idiomatic formatting decision, not a language-support milestone. |
 
 ## Control flow and matching
 
@@ -67,7 +67,7 @@ forms express the same computation, and some have no Dafny counterpart at all.
 | `unless`, `cond` and `with` | `cond`/`with` AST exercised; `unless` representable | Dedicated lowering only when useful | Existing conditionals/matches express supported Dafny computations. Native spellings do not add source semantics. |
 | Match assignment, rebinding and lexical scopes | Generated bindings and native hygiene probes exercised | Keep binding identities | Elixir rebinding is not a mutable Dafny store; same-spelled variables must not capture one another. |
 | Comprehensions, generators, filters and `reduce` | Native `for` exercised; no Dafny comprehension lowering | Finite Dafny comprehensions likely later | Source bounds, order and collection semantics need a definition. General reduce/filter combinations are not claimed from one probe. |
-| `Enum` and `Stream` | Explicit native adapters exercised; native laziness not claimed | Keep conversions explicit | Native Enumerable values differ from tuple-backed sequences; a list or lazy stream is not a silent substitute. |
+| `Enum` and `Stream` | Native project stress hosts exercise chunked lazy traversal and exactly-once consumption; Dafny sequences remain tuples | Keep conversions explicit | Enumerable traversal and laziness are native host behavior, not a silent replacement for generated sequence semantics. |
 | Exceptions, `raise`, `try`, `rescue`, `catch` and `after` | Native AST and propagated FFI exception exercised | No Dafny exception lowering promised | Boundary failures and cleanup have observable behavior; an error must not become an invented success value. |
 | `throw` and `exit` | Throw/catch exercised; exit remains native-only | Interop only unless a source lowering needs it | Control signals and process termination differ from ordinary source return values. |
 | Imperative loops and mutable variables | Not supported as Dafny source | Likely later with a defined state/control-flow model | BEAM values are immutable. A faithful lowering must preserve loop state, early returns, breaks and simultaneous assignments. Syntax generation alone does not do that. |
@@ -78,13 +78,13 @@ forms express the same computation, and some have no Dafny counterpart at all.
 | Elixir feature | Current support | Direction | Why |
 | --- | --- | --- | --- |
 | Native quoted AST terms and metadata | Typed codec, validation, formatting and direct native compilation exercised | Keep structural generation | All native AST forms use the recursive term vocabulary. Formatting is not a general lossless metadata serialization contract, and valid syntax is not correct semantics. |
-| `quote`, `unquote` and splicing | Quote/unquote expansion exercised; splicing representable | Dafny metaprogramming not planned | These are compile-time native facilities, not proof terms. Splicing-specific execution is not separately claimed. |
+| `quote`, `unquote` and splicing | Quote/unquote expansion plus project-host macro hygiene/single evaluation exercised; splicing representable | Dafny metaprogramming not planned | These are compile-time native facilities, not proof terms. Splicing-specific execution is not separately claimed. |
 | Macros, `require` and compile-time expansion | Native AST and opt-in extern macro exercised | Keep explicit trust | Expansion can execute arbitrary compile-time code; module ordering and the trust boundary must stay visible. |
 | `alias` and `import` | Native AST exercised; Dafny aliases resolved statically | Keep qualified generated calls | Resolved calls avoid accidental import/shadowing; native spellings are not required for their correctness. |
 | Module attributes and documentation | Callback/behaviour attributes exercised; generated docs not added | Generated docs likely later | Metadata can improve ergonomics, but unknown source attributes must not silently alter representation or verification policy. |
 | Typespecs, `@spec`, `@type` and Dialyzer | Callback type AST exercised; general generated specs not emitted | Likely later as supplementary tooling | Native typespecs cannot express or prove every Dafny precondition. No Dialyzer proof claim is made. |
 | Behaviours, callbacks and `@impl` | Native callback AST/host exercised | Keep native integration | Callback input contracts do not prove the framework, another process or its scheduling behavior. |
-| Protocols, `defimpl` and deriving | Native protocol/implementation dispatch exercised; deriving not separately checked | Direct Dafny-trait mapping undecided | Inheritance, generic bounds, dispatch and type tests do not automatically match native protocols. |
+| Protocols, `defimpl` and deriving | Native AST dispatch and request-struct protocol dispatch in project hosts exercised; deriving not separately checked | Direct Dafny-trait mapping undecided | Inheritance, generic bounds, dispatch and type tests do not automatically match native protocols. |
 | `__MODULE__`, `__ENV__`, `__DIR__`, `__CALLER__`, `super` | Representable in native AST; dedicated contextual cases not claimed | Automatic Dafny mapping not planned | These depend on native compilation/overridable-definition context, usually with no corresponding source operation. |
 | Runtime source evaluation and arbitrary code injection | Not generated | Not planned as a verified backend feature | Evaluating source strings would bypass the typed source boundary. A native application may choose to do it, but that code remains outside Dafny's proof. |
 
@@ -93,8 +93,8 @@ forms express the same computation, and some have no Dafny counterpart at all.
 | Elixir feature | Current support | Direction | Why |
 | --- | --- | --- | --- |
 | Generated functions called from ordinary native modules | Documented ABI exercised | Keep | Native callers still need valid inputs and preconditions; source proofs do not validate arbitrary callers. |
-| GenServer, Agent, Task and callbacks | Live GenServer/callback integration exercised; Agent/Task native-only | No automatic process generation | Pure policy can run inside a native process. Mailboxes, server state, scheduling and recovery are not thereby proved. |
-| Supervisors and applications | Native only; restart strategies not exercised | Native host integration, not automatic generation | Restart strategy and ownership are application decisions, not consequences of a pure function body. |
+| GenServer, Agent, Task and callbacks | Native project stress exercises GenServer calls, bounded unordered Task.Supervisor evaluation and worker-failure isolation; Agent remains native-only | No automatic process generation | Pure policy can run inside a native process. Mailboxes, server state, scheduling and recovery are not thereby proved. |
+| Supervisors and applications | Native explicit child termination/restart and counter reset exercised; automatic crash-restart strategies not claimed | Native host integration, not automatic generation | Restart strategy and ownership are application decisions. Native counter reset is not business-state persistence or replay safety. |
 | Mix projects, compilation and releases | Clean dependency-free Mix compilation/execution exercised | Keep source integration; no release generator promised | Builds must resolve modules and reject diagnostics. Generating an entire application's release policy is a separate concern. |
 | Distribution and remote nodes | Native only | Not planned as automatic source lowering | Network partitions, serialization, node identity and availability require a distributed protocol, not just module calls. |
 | ETS, process dictionaries and `persistent_term` | Native only | A mutable-runtime design may use them later | Their ownership, lifetime and concurrency rules are not equivalent to a Dafny heap. No hidden store should be introduced without documenting that model. |
@@ -116,6 +116,14 @@ It includes actual FFI, a live GenServer and a clean Mix build. The named
 `SOURCE_COVERAGE` and `AST_COVERAGE` entries in `tests/check_advanced.py` and
 `tests/advanced_ast.py` point to those behaviors. They are representative
 execution evidence, not an exhaustive proof of every keyword/context combination.
+
+All twenty paired Mix projects additionally run bounded adversarial workloads
+through five native feature hosts: captures/closures, lazy Stream traversal,
+protocol/macro dispatch, concurrent task evaluation and explicit supervised
+restart. Complete outputs are checked against independent domain expectations.
+The [sample guide](../examples/paired/README.md#native-elixir-feature-stress)
+describes the native lifecycle assertions and wall-time measurement limits.
+These hosts are not generated by Dafny and are not verified by its source proofs.
 
 The [development guide](development.md#verification) links the executable gate.
 Future changes must update this guide when their behavior changes; there is no
