@@ -1,0 +1,81 @@
+name: General issue
+description: Report a bug, request a feature, or propose a change.
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this template for every issue. Keep facts separate from proposals and
+        label anything you have not verified as an assumption.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: A concise statement of the problem or requested change.
+      placeholder: One or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: current-behavior
+    attributes:
+      label: Current behavior
+      description: What actually happens today, with exact steps, inputs, and outputs. For a feature request, describe the current limitation.
+      placeholder: Steps to reproduce, or the present state that needs to change.
+    validations:
+      required: true
+  - type: textarea
+    id: expected-outcome
+    attributes:
+      label: Expected outcome
+      description: Observable behavior or result that resolves the issue. Include acceptance checks where possible.
+      placeholder: "Example: a verified Dafny program compiles to Elixir and returns the expected result; the adjacent invalid input fails without publishing output."
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact and context
+      description: Who or what is affected, how often, and why this matters. Note scope boundaries and non-goals.
+      placeholder: Affected users, components, severity, related issues or decisions.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Reproductions, logs, screenshots, failing tests, measurements, or file and line references. State what was observed versus inferred.
+      placeholder: Commands, test names, paths, links, or attached images.
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-direction
+    attributes:
+      label: Proposed direction
+      description: Optional suggested approach, alternatives considered, and tradeoffs. Treat this as a proposal until agreed.
+      placeholder: Suggested fix or design, affected components, migration or compatibility concerns.
+    validations:
+      required: false
+  - type: textarea
+    id: risks
+    attributes:
+      label: Constraints and risks
+      description: Security, privacy, data, compatibility, performance, or rollout considerations, plus open questions.
+      placeholder: Known constraints, dependencies, or decisions still needed.
+    validations:
+      required: false
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional context
+      description: Environment details, related follow-ups, or anything else relevant.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and decisions for duplicates or prior context.
+          required: true
+        - label: I separated observed evidence from inferences and unverified claims.
+          required: false
