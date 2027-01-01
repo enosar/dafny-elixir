@@ -150,7 +150,7 @@ internal static class SequenceRecursion {
     Resolve(expression) is UnaryOpExpr { ResolvedOp: UnaryOpExpr.ResolvedOpcode.SeqLength } length &&
     IsVariable(length.E, sequence);
 
-  private static bool CursorOnly(Expression expression, IVariable sequence) {
+  internal static bool CursorOnly(Expression expression, IVariable sequence) {
     expression = Resolve(expression);
     if (IsHead(expression, sequence) || IsLength(expression, sequence)) {
       return true;
@@ -165,13 +165,13 @@ internal static class SequenceRecursion {
     return expression.SubExpressions.All(child => CursorOnly(child, sequence));
   }
 
-  private static bool IsVariable(Expression expression, IVariable variable) =>
+  internal static bool IsVariable(Expression expression, IVariable variable) =>
     Resolve(expression) is IdentifierExpr identifier && ReferenceEquals(identifier.Var, variable);
 
-  private static bool IsInteger(Expression? expression, int expected) =>
+  internal static bool IsInteger(Expression? expression, int expected) =>
     expression != null && Resolve(expression) is LiteralExpr { Value: BigInteger value } && value == expected;
 
-  private static Expression Resolve(Expression expression) {
+  internal static Expression Resolve(Expression expression) {
     while (expression is ConcreteSyntaxExpression { ResolvedExpression: { } resolved }) {
       expression = resolved;
     }

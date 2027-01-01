@@ -225,6 +225,17 @@ arguments, multiple output heads, reversed concatenation and different guards
 retain the original lowering. Helpers requiring more than 255 BEAM arguments
 also retain it. Ghost arguments remain erased.
 
+Structural filters/filter-maps also match this empty base followed by a
+conditional whose retained branch prepends exactly one element to the same
+unit-tail self call and whose discarded branch is just that call. Either
+predicate polarity is supported. Predicate and mapped head may read only the
+current head and remaining length from the sequence, including in closures;
+the entire suffix must not escape even through a deferred closure. Both branch
+calls must leave every other runtime argument unchanged. Recursive function
+references in the predicate/head, binding/ghost-only guards, nonunit or unequal
+tails and helper arity overflow retain ordinary lowering. No function name has
+special meaning and no source algorithm or extern trust policy is changed.
+
 For matches, the public function still accepts/returns tuple-backed sequences.
 A private tail-recursive helper traverses the original tuple by index, evaluates
 each head once in source order, accumulates a native list and converts once at
@@ -233,12 +244,39 @@ the value ABI or relaxing checked runtime helpers. Callback exceptions/effects
 are not hoisted, duplicated or reordered. This is not general loop/fold lowering,
 automatic fusion, native algorithm substitution or a hot-code-upgrade protocol.
 
+For filters the helper evaluates the predicate exactly once, then evaluates
+the mapped head only in the retained branch, before the next predicate.
+The inverted shape swaps branches without negating the predicate. Callback
+effects/exceptions and closure captures therefore retain the ordinary
+expression order; discarded heads are never runtime-evaluated eagerly.
+
 The sequence regression gate checks values, callback order/failure, closures,
 adjacent nonmatching forms and reductions scaling rather than elapsed-time limits:
 
 ```sh
 nix develop --command python3 tests/check_sequences.py
+nix develop --command python3 tests/check_filters.py
 ```
+
+The filter gate verifies `examples/optimization/FilterKernels.dfy`, compares
+independent expectations with the official Python backend and generated Elixir,
+and exercises actual native callbacks, opt-in extern predicate/head calls and
+exception traces, captured cursors, strict values, invalid inputs, nearby
+nonmatches and the 253-argument fallback.
+It also retains proof/type-failure publication checks. Fresh-process median
+reductions at 128/512 elements guard selection (all/none), mapped/inverted
+selection and existing map scaling with a loose 8x bound, never a time limit.
+`tests/check.py`, and therefore `nix flake check`, runs both gates.
+
+Reproducible filter measurement entrypoints after `tools/compile.py
+examples/optimization/FilterKernels.dfy --output /tmp/filters.ex` are
+`DafnyElixir.M_FilterKernels.df_Select(tuple, predicate)`,
+`df_Choose(predicate, tuple, mapper)`, `df_Inverted(predicate, mapper, tuple)`
+and `df_GhostChoose(tuple, predicate, mapper)`; the ghost argument is erased.
+The unchanged real application kernel is
+`DafnyElixir.M_TelemetryFiltering.df_Keep(tuple, threshold)`.
+Compare exact outputs before collecting measurements; the gate reports only
+reductions and makes no elapsed-time speedup claim.
 
 Measure the actual generated map against native tuple-in/tuple-out mapping:
 
@@ -338,6 +376,51 @@ is `Tuple.to_list(tuple) |> Enum.slice(first, limit - first) |> List.to_tuple()`
 Measure large suffixes, broad interiors/prefixes and tiny windows separately,
 with setup/checks outside the kernel clock. No wall-time or reduction thresholds
 are added to the semantic gate, and no speedup is claimed before measurement.
+
+## Measured combined performance
+
+The scalar cursors, structural filters and checked slicing optimization use exact
+integer/boolean/tuple operations; they do not introduce approximate arithmetic.
+The benchmark checks independent expected values before and after every timed
+loop. Correctness gates separately exercise arbitrary-size integers, callback
+order, exceptions, invalid inputs, captures and ordinary-lowering nonmatches.
+This is finite test evidence, not a proof of compiler correctness.
+
+The following local measurements compare the combined implementation with
+`33b136670de8bf7b9890c0db249a9e0e1afa3d66`, using unchanged Dafny algorithms and
+public project entrypoints. Environment: Linux x64, Elixir 1.18.4, OTP 28, six
+schedulers. Each row is a median of seven fresh monitored BEAM processes, with
+two warmup calls per trial. Kernel clocks exclude VM startup, compilation, input
+construction and correctness checks.
+
+| Public pipeline | Elements | Before µs | Combined µs | Speedup |
+|---|---:|---:|---:|---:|
+| Telemetry | 128 | 537.289 | 14.790 | 36.33× |
+| Telemetry | 512 | 9,562.681 | 100.969 | 94.71× |
+| Telemetry | 2,048 | 221,609.814 | 433.215 | 511.55× |
+| Ranking | 256 | 61,228.975 | 41,720.828 | 1.47× |
+
+At 2,048 telemetry elements, caller-process reductions fell from 25,876,848 to
+54,711 per evaluation. These are workload- and machine-specific observations,
+not universal speedup guarantees or a comparison with a different native sorting
+algorithm. Individual-PR speedups are not multiplied to obtain these results.
+Allocation bytes were not measured; scalar right folds still need not be tail
+recursive, and unmatched recursive algorithms retain their original costs.
+
+Reproduce both reports from the optimized worktree in the pinned shell:
+
+```sh
+git worktree add --detach ../dafny-elixir-performance-base \
+  33b136670de8bf7b9890c0db249a9e0e1afa3d66
+nix develop --command python3 tools/benchmark_traversals.py \
+  --repository ../dafny-elixir-performance-base --label baseline
+nix develop --command python3 tools/benchmark_traversals.py --label combined
+git worktree remove ../dafny-elixir-performance-base
+```
+
+Build/proof diagnostics go to stderr; stdout is a JSON report including runtime
+environment, repetition counts, timing medians and reductions. Generated
+libraries remain in temporary directories. Timing is never a unit-test threshold.
 
 ## What is proved
 
