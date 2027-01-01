@@ -173,11 +173,13 @@ translation correctness or a sandbox.
 
 ### Paired application projects
 
-The [paired samples](../examples/paired/README.md) add three independently
-implemented Elixir/Dafny project pairs: invoice pricing, ordered batch admission
-and workflow transitions. Each side is a real Mix project. Its shared ExUnit
-acceptance suite runs separately against both implementations; a larger matrix
-compares each complete result to independent Python expectations.
+The [paired samples](../examples/paired/README.md) include ten independently
+implemented Elixir/Dafny project pairs, each side a real Mix project. Beyond
+arithmetic and workflow examples, multi-module command interpreters and staged
+`|>` pipelines exercise generated calls, immutable state threading, closures,
+ordering and intermediate results. Shared ExUnit acceptance suites run separately
+against both implementations; larger matrices compare complete results with
+independent Python expectations.
 
 Run just these projects in the locked environment:
 
@@ -185,13 +187,22 @@ Run just these projects in the locked environment:
 nix develop --command python3 tests/check_projects.py
 ```
 
+To isolate particular command/pipeline examples:
+
+```sh
+nix develop --command python3 tests/check_projects.py \
+  --project inventory_reservation --project telemetry_pipeline
+```
+
 The full gate invokes the same `run_projects` checks after the existing backend
 checks. Generated code and Mix projects stay in scratch directories; local
 generated files cannot substitute for compiling the verified source. Invalid
 native inputs must return the specified domain error before invoking a Dafny
-function with unmet preconditions. Source proofs cover arithmetic conservation,
-ordered admission/budget conservation and workflow rejection/attempt invariants.
-These comparisons do not formally prove the handwritten Elixir or its adapters.
+function with unmet preconditions. Source proofs cover arithmetic and resource
+conservation, command/rejection invariants, permission monotonicity and pipeline
+bounds as specified by each model. The host's Elixir `|>` syntax orchestrates
+generated functions; Dafny composition itself uses function calls. These
+comparisons do not formally prove the handwritten Elixir, host pipelines or codecs.
 
 ## What is proved
 
