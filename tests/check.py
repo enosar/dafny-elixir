@@ -22,6 +22,7 @@ from check_advanced import run_advanced
 from check_projects import run_projects
 from check_sequences import run_sequences
 from check_slices import run_slices
+from check_scalar_traversal import run_scalar_traversal
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
@@ -354,6 +355,7 @@ def main():
         run_advanced(scratch, dafny)
         run_sequences(scratch, dafny)
         run_slices(scratch)
+        run_scalar_traversal(scratch, dafny)
         run_projects(scratch)
         print("PASS: base, staged AST/module/function/native integration, sequence lowering/slicing and paired-project checks")
         print("Verified source contracts and finite translation evidence; not compiler or database/I/O proofs.")
