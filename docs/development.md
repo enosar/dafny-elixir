@@ -377,6 +377,51 @@ Measure large suffixes, broad interiors/prefixes and tiny windows separately,
 with setup/checks outside the kernel clock. No wall-time or reduction thresholds
 are added to the semantic gate, and no speedup is claimed before measurement.
 
+## Measured combined performance
+
+The scalar cursors, structural filters and checked slicing optimization use exact
+integer/boolean/tuple operations; they do not introduce approximate arithmetic.
+The benchmark checks independent expected values before and after every timed
+loop. Correctness gates separately exercise arbitrary-size integers, callback
+order, exceptions, invalid inputs, captures and ordinary-lowering nonmatches.
+This is finite test evidence, not a proof of compiler correctness.
+
+The following local measurements compare the combined implementation with
+`33b136670de8bf7b9890c0db249a9e0e1afa3d66`, using unchanged Dafny algorithms and
+public project entrypoints. Environment: Linux x64, Elixir 1.18.4, OTP 28, six
+schedulers. Each row is a median of seven fresh monitored BEAM processes, with
+two warmup calls per trial. Kernel clocks exclude VM startup, compilation, input
+construction and correctness checks.
+
+| Public pipeline | Elements | Before µs | Combined µs | Speedup |
+|---|---:|---:|---:|---:|
+| Telemetry | 128 | 537.289 | 14.790 | 36.33× |
+| Telemetry | 512 | 9,562.681 | 100.969 | 94.71× |
+| Telemetry | 2,048 | 221,609.814 | 433.215 | 511.55× |
+| Ranking | 256 | 61,228.975 | 41,720.828 | 1.47× |
+
+At 2,048 telemetry elements, caller-process reductions fell from 25,876,848 to
+54,711 per evaluation. These are workload- and machine-specific observations,
+not universal speedup guarantees or a comparison with a different native sorting
+algorithm. Individual-PR speedups are not multiplied to obtain these results.
+Allocation bytes were not measured; scalar right folds still need not be tail
+recursive, and unmatched recursive algorithms retain their original costs.
+
+Reproduce both reports from the optimized worktree in the pinned shell:
+
+```sh
+git worktree add --detach ../dafny-elixir-performance-base \
+  33b136670de8bf7b9890c0db249a9e0e1afa3d66
+nix develop --command python3 tools/benchmark_traversals.py \
+  --repository ../dafny-elixir-performance-base --label baseline
+nix develop --command python3 tools/benchmark_traversals.py --label combined
+git worktree remove ../dafny-elixir-performance-base
+```
+
+Build/proof diagnostics go to stderr; stdout is a JSON report including runtime
+environment, repetition counts, timing medians and reductions. Generated
+libraries remain in temporary directories. Timing is never a unit-test threshold.
+
 ## What is proved
 
 Dafny proves contracts about the **Dafny source**, assuming its preconditions and
