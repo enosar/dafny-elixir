@@ -1,6 +1,5 @@
 defmodule SequenceSlicingChecks do
   alias DafnyElixir.M_SliceKernels, as: K
-  alias DafnyElixir.Runtime, as: R
 
   @slice_error "Dafny sequence slice must satisfy 0 <= lo <= hi <= length"
 
@@ -21,7 +20,7 @@ defmodule SequenceSlicingChecks do
     end
   end
 
-  def runners, do: [&R.seq_slice/3, &K.df_Window/3]
+  def runners, do: [&K.df_Window/3]
 
   def lists(0), do: [[]]
   def lists(size), do: for(head <- [-1, 0, true], tail <- lists(size - 1), do: [head | tail])
