@@ -11,6 +11,9 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
   private readonly Dictionary<IVariable, string> variables = new(ReferenceEqualityComparer.Instance);
   private readonly Dictionary<Function, (string Module, string Name)> externs = new(ReferenceEqualityComparer.Instance);
   private int nextVariable;
+  private int nextSequenceKernel;
+  private SequenceCursor? sequenceCursor;
+  private sealed record SequenceCursor(IVariable Sequence, AstTerm Index, AstTerm Size);
   private const string Runtime = "DafnyElixir.Runtime";
 
   private static Unsupported Fail(INode node, string description) => new(node.Origin, description);
@@ -40,14 +43,61 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
         variables.Clear();
         nextVariable = 0;
         var arguments = function.Ins.Where(f => !f.IsGhost).Select(Variable).ToList();
-        var body = externs.TryGetValue(function, out var binding)
-          ? Ast.Remote(binding.Module, binding.Name, arguments)
-          : Expr(function.Body!);
+        AstTerm body;
+        AstTerm? kernel = null;
+        if (externs.TryGetValue(function, out var binding)) {
+          body = Ast.Remote(binding.Module, binding.Name, arguments);
+        } else if (SequenceRecursion.Match(function) is { } recursion) {
+          (body, kernel) = EmitSequenceMap(arguments, recursion);
+        } else {
+          body = Expr(function.Body!);
+        }
         definitions.Add(Ast.Def("df_" + function.Name, arguments, Ast.Block([Use(arguments), body])));
+        if (kernel != null) {
+          definitions.Add(kernel);
+        }
       }
       output.Add(Ast.Module(ModuleName(module), definitions));
     }
     return Ast.Block(output);
+  }
+
+  private (AstTerm Body, AstTerm Kernel) EmitSequenceMap(
+    List<AstTerm> arguments, SequenceRecursionPlan recursion) {
+    var name = "__dafny_sequence_map_" + nextSequenceKernel++;
+    var index = Fresh();
+    var size = Fresh();
+    var accumulator = Fresh();
+    AstTerm element;
+    sequenceCursor = new SequenceCursor(recursion.Sequence, index, size);
+    try {
+      element = Expr(recursion.Element);
+    } finally {
+      sequenceCursor = null;
+    }
+
+    var parameters = new AstTerm[arguments.Count + 3];
+    arguments.CopyTo(parameters);
+    parameters[^3] = index;
+    parameters[^2] = size;
+    parameters[^1] = accumulator;
+
+    var initial = (AstTerm[])parameters.Clone();
+    initial[^3] = Ast.Int(0);
+    initial[^2] = Call("seq_length", Variable(recursion.Sequence));
+    initial[^1] = Ast.List();
+
+    var next = (AstTerm[])parameters.Clone();
+    next[^3] = Ast.Call("+", index, Ast.Int(1));
+    // The element is evaluated once before the tail call, just as the original
+    // prepend evaluated its head before visiting the tail. Captures keep this index.
+    next[^1] = Ast.List(Ast.Call("|", element, accumulator));
+    var finish = Ast.Remote(":erlang", "list_to_tuple",
+      [Ast.Remote(":lists", "reverse", [accumulator])]);
+    var body = Ast.Call("if", Ast.Call("===", index, size),
+      Ast.Keyword(("do", finish), ("else", Ast.Call(name, next))));
+    var kernel = Ast.Call("defp", Ast.Call(name, parameters), Ast.Keyword(("do", body)));
+    return (Ast.Call(name, initial), kernel);
   }
 
   private static List<ModuleDefinition> ModulePath(ModuleDefinition module) {
@@ -259,6 +309,14 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
     if (expression is not LetExpr) {
       foreach (var type in expression.ComponentTypes) {
         CheckType(type, expression);
+      }
+    }
+    if (sequenceCursor is { } cursor) {
+      if (SequenceRecursion.IsHead(expression, cursor.Sequence)) {
+        return Call("seq_index", Variable(cursor.Sequence), cursor.Index);
+      }
+      if (SequenceRecursion.IsLength(expression, cursor.Sequence)) {
+        return Ast.Call("-", cursor.Size, cursor.Index);
       }
     }
     switch (expression) {
