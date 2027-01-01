@@ -108,5 +108,5 @@ support separate from tested support.
 
 ## License
 
-Copyright 2027 Erik Nosar. Licensed under the [Apache License, Version 2.0](LICENSE).
+Licensed under the [MIT License](LICENSE).
 Dafny, .NET, Elixir and other external dependencies retain their own licenses.
