@@ -171,6 +171,28 @@ The codec represents native AST as typed terms; the generated program is checked
 by the native compiler. Neither the codec nor that compilation is a proof of
 translation correctness or a sandbox.
 
+### Paired application projects
+
+The [paired samples](../examples/paired/README.md) add three independently
+implemented Elixir/Dafny project pairs: invoice pricing, ordered batch admission
+and workflow transitions. Each side is a real Mix project. Its shared ExUnit
+acceptance suite runs separately against both implementations; a larger matrix
+compares each complete result to independent Python expectations.
+
+Run just these projects in the locked environment:
+
+```sh
+nix develop --command python3 tests/check_projects.py
+```
+
+The full gate invokes the same `run_projects` checks after the existing backend
+checks. Generated code and Mix projects stay in scratch directories; local
+generated files cannot substitute for compiling the verified source. Invalid
+native inputs must return the specified domain error before invoking a Dafny
+function with unmet preconditions. Source proofs cover arithmetic conservation,
+ordered admission/budget conservation and workflow rejection/attempt invariants.
+These comparisons do not formally prove the handwritten Elixir or its adapters.
+
 ## What is proved
 
 Dafny proves contracts about the **Dafny source**, assuming its preconditions and

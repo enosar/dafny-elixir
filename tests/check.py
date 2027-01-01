@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 
 from vectors import adt, checkpoint_vectors, matrix_vectors, seq, targeted_checkpoints
 from check_advanced import run_advanced
+from check_projects import run_projects
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
@@ -349,7 +350,8 @@ def main():
         comparisons = len(matrix) + len(checkpoints) * 2
         print(f"Base gate: {comparisons} native/oracle comparisons + {runtime_count + negative_count} runtime/negative tests")
         run_advanced(scratch, dafny)
-        print("PASS: base and staged AST/module/function/native integration checks")
+        run_projects(scratch)
+        print("PASS: base, staged AST/module/function/native integration and paired-project checks")
         print("Verified source contracts and finite translation evidence; not compiler or database/I/O proofs.")
 
 
