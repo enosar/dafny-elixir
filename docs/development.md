@@ -254,6 +254,47 @@ seven fresh-process trials after warmup. Kernel clocks exclude VM startup,
 input construction and correctness checks; timings are observations, not CI
 thresholds or a compiler-wide speedup claim.
 
+### Scalar suffix cursors
+
+Scalar `int`/`bool` recursion with an outer `|xs| == 0` or `|xs| == 1`
+base case can also use a private tuple/index/size helper. The original expression
+tree is retained: subtraction, right-associated sums, short-circuit booleans,
+let-bound recursive results, and opaque calls before/after recursion are not
+reassociated into a fold. This includes the actual `TelemetrySummary.Sum`,
+`Minimum` and `Maximum` definitions, without editing their source algorithms.
+The helper need not be tail recursive and does not promise constant stack.
+
+Only `xs[0]`, `|xs|`, and direct self calls on `xs[1..]` (optionally ending at
+`|xs|`) may reference the sequence. All other runtime arguments must be unchanged
+variables. Commuted length equality, any sequence-argument position, erased ghost
+arguments and multiple direct tail references are accepted; each tail reference
+still evaluates independently. Actual recursion is required, and the base branch
+must not recurse. Whole-sequence escapes, other indexes/slices, changed arguments,
+noncanonical guards, first-class self references and self recursion inside lambdas
+retain ordinary lowering. Helpers adding two arguments must fit the BEAM 255-argument
+limit; public exports and tuple ABI are unchanged.
+
+For base-one functions, an empty native input executes the **original** ordinary
+expression, preserving callbacks and the established checked slice/index error.
+Caching length does not waive runtime checks or source preconditions. These are
+targeted suffix-copy removals, not arithmetic reassociation, general recursion
+fusion, compiler verification, or an exception-policy change.
+
+The Nix compiler gate includes source proof, independent expected/official-Python/
+native values, real telemetry kernels, callback/exception/closure ordering,
+base-one invalid-empty paths, adjacent nonmatches, arity boundaries and 128/512
+median-reductions guards (no wall-time assertions). Run it independently:
+
+```sh
+nix develop --command python3 tests/check_scalar_traversal.py
+```
+
+For kernel measurements, compile `examples/optimization/ScalarKernels.dfy`; invoke
+`DafnyElixir.M_TelemetrySummary.df_Sum/1`, `df_Minimum/1`, `df_Maximum/1`,
+`DafnyElixir.M_ScalarKernels.df_Subtract/1` and `df_LetTail/1` on tuple inputs.
+The real telemetry end-to-end entrypoint remains unchanged. No timing improvement
+is claimed without a same-input before/after measurement.
+
 ## What is proved
 
 Dafny proves contracts about the **Dafny source**, assuming its preconditions and
