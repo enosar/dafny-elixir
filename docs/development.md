@@ -422,6 +422,90 @@ Build/proof diagnostics go to stderr; stdout is a JSON report including runtime
 environment, repetition counts, timing medians and reductions. Generated
 libraries remain in temporary directories. Timing is never a unit-test threshold.
 
+## Calls, chains, cases and pattern matching
+
+This focused investigation compares unchanged generated code at
+`6a929dd5478132752f96bf1abc7c5c19c032fafd` with complete native prototypes.
+**No call-specialization, case-rewriting or pipeline-fusion pass is implemented
+by these probes.** Removing source-level wrappers is not automatically a runtime
+improvement: inspect the compiled BEAM before adding an emitter optimization.
+
+The call/pattern fixtures checked 193 independent exact cases and 39 observable
+callback/order/throw/exception scenarios. Empty inputs, signed and arbitrary-size
+integers, captured environments, overlapping patterns and unused-but-evaluated
+arguments are included. Fifty-seven cases were timed in the locked Elixir
+1.18.4 / OTP 28 environment with six schedulers, using the same seven-trial,
+fresh-process protocol as the opportunity harness. Both composed-map variants
+retain the same checked sequence-length/index helpers. Setup inside each
+candidate, intermediate-stage work, builders and final tuples are charged.
+
+| Focus | Observed generated/native speedup | Interpretation |
+|---|---:|---|
+| Same-module dispatch | 1.00–1.20× | Small; remote/local replacement is not semantics-neutral |
+| Static wrapper chains, depths 4/16/32 | 1.53–3.43× | Bounded known-body specialization is worth investigating |
+| Known higher-order target/capture | 1.80–2.92× | Separate literal function captures from real environments |
+| Per-element composed closure | 1.19–1.45× | Preserve opaque `f` then `g`; handwritten cursor also differs |
+| Closed access-policy stage fusion | 1.57–2.18× | Existing multi-module example, not a generic callback pipeline |
+| Closed access-policy scalar replacement | 1.63–3.22× | Preserve all decision fields and the final tuple ABI |
+| Eight-way ADT cases | 0.88–1.23× | Native function clauses are not a reliable improvement |
+| Repeated record projections | 1.005× | BEAM already shares tag checks and field extraction |
+| Nested constructor patterns | 0.82–1.15× | Smaller dispatch code is not a consistent timing win |
+| Small let/captured arithmetic | 1.006× | BEAM already removes these wrappers |
+| Closed constructor-to-projection chain | 2.62× | Real calls/temporary record can be removed for this pure fixture |
+
+These are microbenchmark ranges, including regressions—not 10× results, additive
+gains, confidence intervals or whole-application latency estimates. The last
+constructor row still evaluates every original field expression in order.
+Allocation bytes were not measured.
+
+The report-only disassembler found:
+
+- Generated eight-way dispatch and native body `case` have the same opcode
+  counts, including one `select_val`. The emitter already uses native cases.
+- Ten record projections over eight fields compile to one tag test and eight
+  extractions in both variants. The small-let example has no calls, closures or
+  tuple allocation in either variant.
+- A named external function capture is a literal, not a new captured closure.
+  `Make` and `Compose` do contain `make_fun3` with one and two captured registers;
+  `Apply` contains `call_fun`. The inspector follows same-module static calls and
+  closure bodies, including the generated private map cursor.
+- Source remote tail calls can already use `call_ext_only`; qualification does
+  not inherently defeat tail-call elimination.
+- Native `|>` syntax and equivalent nested calls have the same opcode counts
+  and call instructions. Optimize surviving work, not the pipe operator.
+
+Three counterexamples constrain any implementation. A retained remote-call
+closure observes newly loaded code while its local-call counterpart retains the
+old callee. Replacing public body cases with function-head patterns changes
+unmatched-input `CaseClauseError` into `FunctionClauseError`. Fusing two maps with
+opaque callbacks changes both the callback tape and where a throw stops work.
+The harness executes these observations; equal returned values alone are not
+enough. Dafny does not prove the native callbacks pure.
+
+Proposed production work must therefore be separate, conservative PRs: first
+known immediate closure/application beta reduction with once-only ordered
+argument/capture bindings; then bounded closed-body specialization with explicit
+hot-code policy, recursion/SCC and code-growth limits; then fusion/scalar
+replacement only for a proved closed effect-free stage graph. Keep generic
+dynamic dispatch, validation, failure behavior and the public ABI as fallbacks.
+Preserve first-match priority and ignored subtrees when considering nested
+patterns; do not add case/getter/let rewrites that BEAM already performs.
+
+```sh
+nix develop --command python3 tests/check_call_patterns.py
+nix develop --command python3 tools/benchmark_opportunities.py --inspect-beam \
+  --families static_wrapper_chains per_element_composed_closure closed_chain_scalar_replacement
+nix develop --command python3 tools/benchmark_opportunities.py --inspect-beam \
+  --families native_case_dispatch record_projection_binding nested_constructor_patterns let_and_constructor_projection
+```
+
+The semantic gate is part of `tests/check.py`; it never asserts timings or BEAM
+layout. `--inspect-beam` adds full instruction listings, opcode/guard/call/closure
+summaries, reachable same-module bodies and the two-version hot-code observation.
+It is optional and deliberately report-only. The complete catalog now contains
+25 families; default check-only mode checked 348 exact cases and 39 semantic
+observations without running timers or loading the disassembler/hot-code probe.
+
 ## Additional 10× opportunities — prototypes, not implemented passes
 
 The preceding section measures changes already implemented in the backend.

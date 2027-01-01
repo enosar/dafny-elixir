@@ -85,17 +85,33 @@ defmodule Opportunity.Measure do
   end
 end
 
-cases = for name <- selection["modules"], reduce: [] do
-  accumulated ->
-    module = String.to_atom("Elixir." <> name)
-    {:module, ^module} = Code.ensure_loaded(module)
-    accumulated ++ apply(module, :cases, [])
+providers = for name <- selection["modules"] do
+  module = String.to_atom("Elixir." <> name)
+  {:module, ^module} = Code.ensure_loaded(module)
+  module
 end
+semantics = Enum.flat_map(providers, fn module ->
+  if function_exported?(module, :semantics, 0) do
+    Opportunity.Measure.monitored(fn -> apply(module, :semantics, []) end)
+  else
+    []
+  end
+end)
+cases = Enum.flat_map(providers, &apply(&1, :cases, []))
 requested = MapSet.new(selection["families"])
 cases = Enum.filter(cases, &MapSet.member?(requested, &1.family))
 ids = Enum.map(cases, & &1.id)
 if MapSet.size(MapSet.new(ids)) != length(ids), do: raise("duplicate opportunity case IDs")
 rows = Enum.map(cases, &Opportunity.Measure.run(&1, selection["check_only"]))
+{beam, hot_code} = if selection["inspect_beam"] do
+  targets = Enum.flat_map(providers, fn module ->
+    if function_exported?(module, :beam_targets, 0), do: apply(module, :beam_targets, []), else: []
+  end)
+  {apply(Opportunity.BeamEvidence, :inspect_targets, [targets]),
+   apply(Opportunity.BeamEvidence, :hot_code_observation, [selection["hot_code_versions"]])}
+else
+  {[], nil}
+end
 IO.puts(JSON.encode!(%{benchmark: "generated_optimization_opportunities",
   environment: %{elixir: System.version(), otp: System.otp_release(),
     schedulers: System.schedulers_online(), word_size: :erlang.system_info(:wordsize)},
@@ -104,4 +120,5 @@ IO.puts(JSON.encode!(%{benchmark: "generated_optimization_opportunities",
     timing: "kernel loop only; candidate-specific preparation INCLUDED; startup/inputs/checks excluded",
     correctness: "strict independent expected-value checks before and after timed loops",
     trust: "native prototypes are not verified compiler implementations"},
-  checked_cases: length(rows), timed_cases: Enum.count(rows, & &1.measured), rows: rows}))
+  checked_cases: length(rows), timed_cases: Enum.count(rows, & &1.measured), rows: rows,
+  semantic_checks: semantics, beam: beam, hot_code: hot_code}))

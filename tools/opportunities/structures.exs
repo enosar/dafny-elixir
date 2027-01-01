@@ -246,7 +246,7 @@ defmodule Opportunity.Structures do
       # Bucket enumeration is an independent specification of descending score
       # and ascending index, not an invocation of Rank, Before, or native_rank.
       expected =
-        for score <- high..low,
+        for score <- high..low//-1,
             index <- 0..(size - 1),
             score_at.(index) == score do
           {@ranked_item, index, score}

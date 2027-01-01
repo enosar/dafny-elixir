@@ -28,6 +28,8 @@ def main() -> int:
     parser.add_argument("--catalog", type=Path, default=CATALOG)
     parser.add_argument("--check-only", action="store_true", help="Run exact comparisons without timing trials.")
     parser.add_argument("--families", nargs="+", help="Limit the investigation to named transformation families.")
+    parser.add_argument("--inspect-beam", action="store_true",
+                        help="Inspect actual BEAM calls/patterns and check local/remote hot-code behavior.")
     args = parser.parse_args()
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
     groups = catalog["groups"]
@@ -41,6 +43,8 @@ def main() -> int:
             raise ToolError(f"Run inside the pinned development shell ({binary} is missing).")
     sources = sorted({str((ROOT / source).resolve()) for group in selected for source in group["sources"]})
     hosts = [str((ROOT / group["host"]).resolve()) for group in selected]
+    if args.inspect_beam:
+        hosts.append(str(ROOT / "tools/opportunities/beam_evidence.exs"))
     print(run([sys.executable, str(ROOT / "tools/build_backend.py")]), end="", file=sys.stderr)
     with tempfile.TemporaryDirectory(prefix="dafny-elixir-opportunities-") as temporary:
         scratch = Path(temporary)
@@ -52,8 +56,26 @@ def main() -> int:
         print(run(["elixirc", "--warnings-as-errors", "-o", str(beams), str(generated), *hosts]),
               end="", file=sys.stderr)
         selection = scratch / "selection.json"
-        selection.write_text(json.dumps({"modules": [group["module"] for group in selected],
-                                        "families": sorted(requested), "check_only": args.check_only}), encoding="utf-8")
+        selected_runtime = {"modules": [group["module"] for group in selected],
+                            "families": sorted(requested), "check_only": args.check_only,
+                            "inspect_beam": args.inspect_beam}
+        if args.inspect_beam:
+            versions = {}
+            for version, delta in (("v1", 1), ("v2", 2)):
+                version_beams = scratch / version
+                version_beams.mkdir()
+                version_source = scratch / (version + ".ex")
+                version_source.write_text(
+                    "defmodule Opportunity.HotCodeProbe do\n"
+                    f"  def leaf(x), do: x + {delta}\n"
+                    "  def capture_remote, do: (fn x -> __MODULE__.leaf(x) end)\n"
+                    "  def capture_local, do: (fn x -> leaf(x) end)\n"
+                    "end\n", encoding="utf-8")
+                print(run(["elixirc", "--warnings-as-errors", "-o", str(version_beams),
+                           str(version_source)]), end="", file=sys.stderr)
+                versions[version] = str(version_beams / "Elixir.Opportunity.HotCodeProbe.beam")
+            selected_runtime["hot_code_versions"] = versions
+        selection.write_text(json.dumps(selected_runtime), encoding="utf-8")
         command = ["elixir", "-pa", str(beams), str(HOST), str(selection)]
         try:
             observed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
