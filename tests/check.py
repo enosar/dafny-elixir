@@ -18,6 +18,7 @@ import tempfile
 sys.dont_write_bytecode = True
 
 from vectors import adt, checkpoint_vectors, matrix_vectors, seq, targeted_checkpoints
+from check_advanced import run_advanced
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
@@ -204,9 +205,7 @@ UNSUPPORTED = {
     "class": "class HeapObject { var value: int constructor() { value := 0; } }\n",
     "array": "function F(xs: array<int>): int reads xs { xs.Length }\n",
     "coinduction": "codatatype Stream = More(head: int, tail: Stream)\n",
-    "higher-order": "function F(f: int -> int, x: int): int { f(x) }\n",
     "subset": "type NonZero = x: int | x != 0 witness 1\nfunction F(x: NonZero): int { x }\n",
-    "punctuated-name": "function F'(x: int): int { x }\n",
     "tuple": "function F(x: int): (int, int) { (x, x) }\n",
 }
 
@@ -224,12 +223,9 @@ def negative_cases(scratch):
         ("ghost-read", "datatype ProofOnly = C(ghost value: int)\nfunction F(x: ProofOnly): int { x.value }\n", "ghost"),
         ("native", 'newtype {:nativeType "byte"} Byte = x: int | 0 <= x < 256 witness 0\n', "native"),
     ]
-    clean = scratch / "IncludedClean.dfy"
-    clean.write_text("module IncludedClean { function F(x: int): int { x } }\n")
     trust = scratch / "IncludedTrust.dfy"
     trust.write_text("module IncludedTrust { function {:verify false} F(x: int): int ensures F(x) > x { x } }\n")
     result += [
-        ("include-clean", f'include "{clean}"\nfunction Local(x: int): int {{ x }}\n', "unsupported"),
         ("include-trust-escape", f'include "{trust}"\nfunction Local(x: int): int {{ x }}\n', "trust"),
     ]
     pilot = (ROOT / "examples/CheckpointResume.dfy").read_text()
@@ -351,8 +347,10 @@ def main():
         negative_count = check_negative(scratch)
         print(f"Negative proof/compiler/publication tests: {negative_count}")
         comparisons = len(matrix) + len(checkpoints) * 2
-        print(f"PASS: {comparisons} native/oracle comparisons + {runtime_count + negative_count} runtime/negative tests")
-        print("Verified subset fixtures; finite native evidence, not compiler correctness or database/I/O verification.")
+        print(f"Base gate: {comparisons} native/oracle comparisons + {runtime_count + negative_count} runtime/negative tests")
+        run_advanced(scratch, dafny)
+        print("PASS: base and staged AST/module/function/native integration checks")
+        print("Verified source contracts and finite translation evidence; not compiler or database/I/O proofs.")
 
 
 if __name__ == "__main__":

@@ -2,9 +2,9 @@
 
 **This is not a full Dafny backend.** The long-term goal is broader compatibility,
 but a feature is supported only when generated native behavior has been checked.
-The approved next release is quoted AST, multi-file modules, higher-order
-functions and explicit native interoperability. Other families remain separate
-work, not successful placeholder implementations.
+The current staged release covers structural quoted AST, multi-file modules,
+higher-order functions and explicit native interoperability. Other families
+remain separate work, not successful placeholder implementations.
 
 The current baseline is Dafny **4.11.0**, source revision
 `fcb2042d6d043a2634f0854338c08feeaaaf4ae2`. The source language and Elixir's target
@@ -12,7 +12,7 @@ syntax are separate axes; see the [Elixir feature rationale](elixir-support.md).
 
 ## Source feature matrix
 
-| Dafny family | Published baseline | Direction and reason |
+| Dafny family | Verified profile | Direction and reason |
 | --- | --- | --- |
 | `int`, `nat`, `bool` | Supported | Preserve arbitrary-precision and strict boolean semantics. |
 | Pure functions and predicates | Supported | This is the first verified decision-logic target. |
@@ -22,10 +22,10 @@ syntax are separate axes; see the [Elixir feature rationale](elixir-support.md).
 | Conditionals, arithmetic, comparisons, exact `let`, record updates | Supported | Guard order, evaluation laziness and state projection are covered by native cases. |
 | Ghost proofs, arguments and fields | Verified and erased | Ghost values must never be read as runtime data. |
 | Modules and qualified calls within one source | Supported | Uses resolved declarations, not textual name matching. |
-| Includes, multiple root files, cross-file calls and aliases | Not yet supported | Planned now, with verification/audit of the whole source unit. |
-| Arrow types, lambdas, closures, application and function references | Not yet supported | Planned now; lexical identities and native callable arity must match. |
-| Punctuation-bearing identifiers | Restricted | Planned now with atom-safe AST, preserving names rather than lossy mangling. |
-| Pure native extern functions/macros | Rejected by default | Opt-in planned now; external implementations and contracts remain explicitly trusted. |
+| Includes, multiple root files, cross-file calls and aliases | Supported as one compiled unit | All linked source is verified and audited; independent binary-library linking remains separate. |
+| Arrow types, lambdas, closures, application and function references | Supported in the pure profile | Native comparisons exercise generics, captures, nesting, shadowing and function values inside datatypes/sequences. |
+| Punctuation-bearing identifiers | Supported without lossy renaming | Atom-safe AST and quoted definition heads preserve distinct public names in published Elixir. |
+| Pure native extern functions/macros | Explicit opt-in only | Native function/macro/Erlang bindings and callbacks are tested, but their implementations and contracts remain trusted. |
 | Independently compiled Dafny libraries and translation records | Unsupported | Later linking needs stable ABI/version/contracts and ownership of dependencies; accepting unchecked signatures would be unsafe. |
 | Characters and strings | Unsupported | Likely later, after specifying Unicode scalars and sequence/binary conversion. |
 | Reals | Unsupported | Likely later as exact rationals; floats are not a faithful substitute. |
@@ -60,10 +60,10 @@ traits, some object/external forms, bitvector rotation, some sequence operations
 large tuple/array arities and other features. Reusing it would not make this a
 full Dafny compiler, and could regress operations already supported here.
 
-For the approved release, the compiler therefore keeps the official verified
-resolved-AST boundary and replaces handwritten source construction with structural
-Elixir AST. Moving to a shared IR remains an architectural option only if its
-actual reachability and source coverage are demonstrated, not assumed.
+The current release therefore keeps the official verified resolved-AST boundary
+and constructs structural Elixir AST instead of handwritten source fragments.
+Moving to a shared IR remains an architectural option only if its actual
+reachability and source coverage are demonstrated, not assumed.
 
 ## Auditing linked sources
 
@@ -72,11 +72,12 @@ files even though `Program.Assumptions(null)` has the complete assumption stream
 A root file's clean report therefore cannot establish that linked sources are
 free of trust escapes.
 
-The multi-file design must inspect assumptions on the exact compilation tree,
-including transitive includes. It must not filter out included origins. Native
-extern permission, when added, can permit only the declared foreign-function
-contract categories; `verify false`, axioms and arbitrary assumed proofs remain
-errors even on the same declaration.
+The compiler inspects `Program.Assumptions(null)` on the exact compilation tree,
+including transitive includes; it never filters out included origins. Linked
+sources also require `--verify-included-files`. The explicit native profile permits
+only external-function/precondition/postcondition/bodyless-function contract
+categories for declared non-ghost extern functions. `verify false`, axioms and
+arbitrary assumed proofs remain errors even on the same declaration.
 
 ## Completeness gates
 

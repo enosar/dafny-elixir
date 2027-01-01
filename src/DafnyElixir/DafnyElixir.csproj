@@ -16,6 +16,7 @@
     <Reference Include="System.CommandLine"><HintPath>$(DafnyHome)/System.CommandLine.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="OmniSharp.Extensions.LanguageProtocol"><HintPath>$(DafnyHome)/OmniSharp.Extensions.LanguageProtocol.dll</HintPath><Private>false</Private></Reference>
     <EmbeddedResource Include="../../runtime/dafny_elixir_runtime.ex" LogicalName="DafnyElixir.Runtime.ex" />
+    <EmbeddedResource Include="../../runtime/quoted_ast_host.exs" LogicalName="DafnyElixir.QuotedAstHost.exs" />
   </ItemGroup>
   <Target Name="RequireDafnyHome" BeforeTargets="ResolveReferences">
     <Error Condition="!Exists('$(DafnyHome)/DafnyCore.dll')" Text="Set DafnyHome (or DAFNY_HOME) to the pinned Dafny 4.11.0 bundle directory." />

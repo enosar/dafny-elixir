@@ -16,7 +16,7 @@ Closes #<!-- issue number -->.
 
 List the checks actually run after the final edit, with results. Include exact commands for Dafny proofs, compiler checks, native Elixir execution, Mix integration or measurements. State anything not run and why.
 
-- [ ] Unit/integration tests (`python3 tests/check.py`):
+- [ ] Unit/integration tests (`nix flake check --print-build-logs`):
 - [ ] Static/compiler checks (.NET build and Elixir warnings-as-errors):
 - [ ] Dafny proof and audit checks when source models or compilation policy changed:
 - [ ] Native Elixir/Mix verification when generated code or linking changed:
