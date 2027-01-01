@@ -422,6 +422,84 @@ Build/proof diagnostics go to stderr; stdout is a JSON report including runtime
 environment, repetition counts, timing medians and reductions. Generated
 libraries remain in temporary directories. Timing is never a unit-test threshold.
 
+## Additional 10× opportunities — prototypes, not implemented passes
+
+The preceding section measures changes already implemented in the backend.
+This investigation instead compares current generated code at
+`6a929dd5478132752f96bf1abc7c5c19c032fafd` against complete native Elixir
+optimization prototypes. **These are potential improvements, not fifteen new
+compiler features or end-to-end speedup guarantees.** Nine families use existing
+example kernels; six use new representative, verified Dafny patterns that are
+not claimed to be existing application hot spots.
+
+The production audit found zero findings; Dafny reported `58 verified, 0 errors`.
+Generated code and all native probes compiled with Elixir warnings-as-errors.
+The harness checked 155 exact-result cases, including empty/singleton inputs,
+negative and arbitrary-size integers, constructor tags, stable ties and domain
+boundaries. It measured 74 nontrivial cases with seven fresh monitored processes
+per variant, two warmups and separately calibrated repetition counts. Candidate
+index construction, invariant computation and representation conversions are
+included in its clock; input construction, compilation, startup and checks are
+excluded. These local observations used Elixir 1.18.4 / OTP 28, six schedulers.
+
+Each row below is a qualifying example, not the minimum improvement over all
+inputs. Related call sites share one family: Eligible/Schedule are grouped, as
+are Zeros/Backoff. Several families can share future cursor/builder machinery;
+they are not additive, independent compiler passes.
+
+| Area | Source scope | Size | Generated µs | Prototype µs | Speedup |
+|---|---|---:|---:|---:|---:|
+| State-carrying sequence traversal | existing | 2048 | 15875.462 | 49.105 | 323.30× |
+| Lockstep traversal of two sequences | existing | 2048 | 39260.595 | 65.478 | 599.60× |
+| Counted sequence construction | existing | 16 | 1.318 | 0.034 | 38.71× |
+| Linked-ADT construction | existing | 2048 | 12092.152 | 68.512 | 176.50× |
+| ADT-to-sequence collection | existing | 2048 | 11315.228 | 24.035 | 470.79× |
+| Sorted prefix splice/insertion | existing | 2048 | 33949.711 | 75.017 | 452.56× |
+| Pure sorting algorithm recognition | existing | 512 | 175646.928 | 59.957 | 2929.55× |
+| Sequence inside a returned record | existing | 2048 | 54082.304 | 122.934 | 439.93× |
+| Histogram/count-update fusion | existing | 2048 | 46252.353 | 316.509 | 146.13× |
+| Repeated membership index | representative | 2048 | 12375.834 | 403.394 | 30.68× |
+| Pure loop-invariant hoisting | representative | 2048 | 53795.173 | 69.737 | 771.40× |
+| Identical recursive-call reuse | representative | 12 | 37.559 | 0.051 | 732.21× |
+| Batched independent tuple updates | representative | 2048 | 4015.977 | 37.704 | 106.51× |
+| Count-to-length algebraic identity | representative | 128 | 0.584 | 0.008 | 76.68× |
+| Right-append reverse builder | representative | 2048 | 71587.080 | 21.788 | 3285.59× |
+
+Most sizes are sequence lengths. The counted-construction row uses the existing
+Zeros helper at 16 workers, within the real caller's 1–16 worker domain; recursive
+call reuse uses a bounded exponential example of depth 12. Tiny length/count
+operations are microbenchmarks, not application latency estimates.
+
+**Non-wins and bounds matter.** Backoff has a real `count <= 32` contract: its
+largest tested uncapped/capped cases improved only 6.62×/6.24×, so it is not counted
+as a separate 10× win. Membership indexing improved only 3.30× at the smallest
+tested size and reached 10× only at 2048. Some small update cases also missed 10×.
+Large helper results are never extrapolated past a caller's bounded domain.
+
+Reproduce the complete report, or just verify selected exact cases:
+
+```sh
+nix develop --command python3 tools/benchmark_opportunities.py
+nix develop --command python3 tools/benchmark_opportunities.py \
+  --check-only --families closed_form_length_fold
+```
+
+The JSON report retains every measured row, repetition counts, reductions and
+environment, rather than only the examples above. The catalog at
+`tools/opportunities/catalog.json` records exact source locations, proposed
+changes, provenance, safety requirements and limits. Generated libraries and
+BEAM files stay in temporary directories. Unknown family names fail explicitly;
+check-only mode does not run timing trials.
+
+Before any production optimization, a separate PR must implement conservative
+AST matching and preserve the public tuple/ADT ABI, validation/errors, callback
+order, captures and fallback behavior. CSE/hoisting require a closed effect-free
+call graph, not an assumption that native or opaque callbacks are pure.
+Sort/histogram recognition changes algorithm/evaluation order and needs its own
+equivalence argument. These probes exercise valid source domains, not every
+invalid foreign input; they are not proofs of translation or native correctness.
+Allocation bytes and full application/service latency were not measured.
+
 ## What is proved
 
 Dafny proves contracts about the **Dafny source**, assuming its preconditions and

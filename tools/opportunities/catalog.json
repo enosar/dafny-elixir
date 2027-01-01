@@ -1,0 +1,255 @@
+{
+  "baseline_commit": "6a929dd5478132752f96bf1abc7c5c19c032fafd",
+  "groups": [
+    {
+      "sources": [
+        "examples/paired/inventory_reservation/dafny/model/Main.dfy",
+        "examples/paired/ranked_selection/dafny/model/Main.dfy",
+        "examples/paired/retry_schedule/dafny/model/Main.dfy",
+        "examples/paired/round_robin/dafny/model/Main.dfy"
+      ],
+      "host": "tools/opportunities/traversals.exs",
+      "module": "Opportunity.Traversals",
+      "families": [
+        {
+          "id": "stateful_sequence_cursor",
+          "title": "Sequence cursor carrying changed scalar state and preserving early termination",
+          "proposal": "One additional lowering family shared by actual RankedEligibility.Eligible and RetryDeadline.Schedule: carry immutable input tuple plus index, changing scalar arguments, and reversed output list through a tail-recursive private kernel, then reverse/materialize once. Eligible increments start on both keep and skip; Schedule threads elapsed and stops immediately on its original guards. On optimized main 6a929dd5478132752f96bf1abc7c5c19c032fafd, the existing filter/map matchers require other arguments to remain unchanged; Eligible changes start. Schedule also has a compound empty/elapsed guard and an early-stop branch rather than the fixed map/filter shape. These are native lowering prototypes, not compiler changes, and are not two distinct family IDs. No measured speedup has been established.",
+          "locations": [
+            "examples/paired/ranked_selection/dafny/model/Eligibility.dfy:7",
+            "examples/paired/ranked_selection/dafny/model/Eligibility.dfy:18",
+            "examples/paired/ranked_selection/dafny/model/Items.dfy:2",
+            "examples/paired/retry_schedule/dafny/model/Deadline.dfy:22",
+            "examples/paired/retry_schedule/dafny/model/Deadline.dfy:29",
+            "src/DafnyElixir/SequenceFilter.cs:50",
+            "src/DafnyElixir/SequenceRecursion.cs:46"
+          ],
+          "provenance": "existing",
+          "safety": "Restrict recognition to a single structural unit-tail self-call per selected branch, no escaping suffix sequence, and verified integer/natural inputs. Preserve source branch evaluation order, short-circuiting, inclusive deadline comparison, rejected-score position advancement, and original output order. This prototype uses only pure integer operations and tuple accesses. Do not generalize changed argument evaluation, head reuse, or reordered work to foreign/opaque/effectful callbacks without a proof of purity, totality and exception-order preservation. Ranked items retain exact ABI tuples {:RankedItems.Item.Item, index, score}, using the fully qualified quoted atom in native.exs. All length/cursor preparation, output allocation, reversal and tuple materialization are timed inside candidate closures; no conversion or cache is hidden in setup. Expectations are explicit boundary goldens or closed-form block constructions, never generated/candidate results.",
+          "limits": "Eligible start is nat; scores and threshold may be negative or arbitrary-precision integers. Schedule delays, elapsed and deadline are nat; its public helper has no sequence-length or count<=32 precondition. Cases at 128/512/2048 benchmark that public helper only, with all-fit and half-fit deadlines; they do not imply a large-count result for the bounded whole retry pipeline. Empty, singleton, zero-delay, immediate-stop, negative-score and arbitrary-precision boundaries are unmeasured. No builds, verification, test runs or benchmarks were executed by this slice."
+        },
+        {
+          "id": "lockstep_sequence_cursor",
+          "title": "Shared cursor over multiple equally advancing sequence parameters",
+          "proposal": "Lower actual InventoryCommands.Decode to one index and shared length over its codes and quantities tuples, constructing one command per step into a reversed list and materializing a tuple once. This is a distinct multi-sequence traversal family: the existing map matcher accepts only one unit-tail sequence and requires every other formal argument unchanged, whereas Decode advances both codes and quantities. This native prototype removes repeated copies of both suffixes and repeated tuple concatenations without changing the public ABI or implementing a handwritten baseline. No measured speedup has been established.",
+          "locations": [
+            "examples/paired/inventory_reservation/dafny/model/Commands.dfy:9",
+            "examples/paired/inventory_reservation/dafny/model/Commands.dfy:15",
+            "examples/paired/inventory_reservation/dafny/model/Policy.dfy:3",
+            "src/DafnyElixir/SequenceRecursion.cs:46"
+          ],
+          "provenance": "existing",
+          "safety": "Require equal lengths, codes in 0..2, and natural quantities exactly as the existing Dafny preconditions specify. Only jointly advancing unit-tail parameters with proven compatible termination are eligible; independently advancing or escaping sequences require separate reasoning. Retain original order and exact InventoryPolicy.Command.Reserve, InventoryPolicy.Command.Release and InventoryPolicy.Command.Ship constructor atoms and payload order. Pure tuple reads and constructor assembly permit the native kernel; arbitrary foreign/opaque computations require preserving purity, totality and exception order before analogous lowering. The native candidate computes its tuple length and cursor state inside the timed call and performs all result materialization there. Expected values use explicit constructor goldens or the independent cyclic-code/quadratic-quantity dataset specification, never either implementation.",
+          "limits": "All cases satisfy equal-length and code-range preconditions; natural quantities include zero and arbitrary-precision values. Empty and each singleton constructor are unmeasured boundaries. Intended measurements use 128/512/2048 commands, cycling codes 0,1,2; no Inventory Execute/Fold pipeline speedup is claimed. No execution or measured speedup claim."
+        },
+        {
+          "id": "counted_sequence_builder",
+          "title": "Count-controlled sequence construction without a sequence input",
+          "proposal": "One count-controlled builder family shared by actual RoundRobinLoads.Zeros and RetryBackoff.Generate. Zeros can directly allocate the public zero tuple with the runtime tuple constructor; Generate carries count, changing base, cap and a reversed list through a tail-recursive builder and materializes once. Both avoid recursively concatenating singleton tuples. These are the same transformation family, not separate opportunities for two domains. Existing sequence-input map/filter/scalar lowering does not cover count recursion without a sequence input. These are native prototypes only, not implemented compiler passes, and no measured speedup has been established.",
+          "locations": [
+            "examples/paired/round_robin/dafny/model/Loads.dfy:22",
+            "examples/paired/round_robin/dafny/model/Loads.dfy:56",
+            "examples/paired/retry_schedule/dafny/model/Backoff.dfy:13",
+            "examples/paired/retry_schedule/dafny/model/Backoff.dfy:21",
+            "src/DafnyElixir/SequenceRecursion.cs:39"
+          ],
+          "provenance": "existing",
+          "safety": "Recognize nonnegative count descent and pure total element/state expressions; preserve exact element order, per-index saturation min(base*2^index,cap), and arbitrary-precision integer behavior. Generate's uncapped base continues doubling even after outputs saturate, exactly as the source. Direct allocation is only valid for genuinely invariant pure values such as integer zero, not effectful callbacks, mutable foreign values or computations whose exception timing would change. Candidates allocate all outputs inside their timed closures and retain tuple sequence ABI. Zeros expected values come from a separately constructed duplicate list; Backoff expected values are explicit goldens or the independent closed form min(3*2^index,cap), not a recurrence or generated call.",
+          "limits": "RetryBackoff.Generate base/cap/count are nat and count<=32 is never exceeded: measured counts are 8,16,32 for capped and uncapped inputs. RoundRobinLoads.Zeros is a broad public helper accepting any nat; measured worker sizes 4,8,16 are within Measure's 1..16 worker domain, while 128,512,2048 are explicitly helper-only experiments outside that pipeline domain. These are not full RoundRobinLoads.Measure benchmarks, and no large-helper result may be extrapolated to Measure. Zeros 0/1 and Backoff zero-count, singleton, zero-base, zero-cap, cap-transition and arbitrary-precision cases are unmeasured boundaries. No execution or measured speedup claim."
+        }
+      ]
+    },
+    {
+      "sources": [
+        "examples/paired/batch_admission/dafny/model/Main.dfy",
+        "examples/paired/ranked_selection/dafny/model/Main.dfy"
+      ],
+      "host": "tools/opportunities/structures.exs",
+      "module": "Opportunity.Structures",
+      "families": [
+        {
+          "id": "adt_producing_cursor",
+          "title": "Indexed state walk producing one linked Decision ADT",
+          "proposal": "Prototype the actual BatchAdmission.Admit with one forward indexed tuple walk carrying budget and reversed decision fields, followed by one fold that constructs every linked Decision.Item exactly once. Eliminate recursive copied tuple suffixes without changing the public ADT or the admission policy. This is a native prototype, not an implemented compiler optimization or a measured speedup.",
+          "locations": [
+            "examples/paired/batch_admission/dafny/model/Main.dfy:3",
+            "examples/paired/batch_admission/dafny/model/Main.dfy:52",
+            "examples/paired/batch_admission/dafny/model/Main.dfy:60"
+          ],
+          "provenance": "existing",
+          "safety": "Restricted to the existing pure natural-number budget/cost computation and exact constructor ABI: {:'BatchAdmission.Decision.Done', remaining} and {:'BatchAdmission.Decision.Item', cost, accepted, next}. Equality admits an item, including zero with zero remaining budget. No callback, opaque or extern effect ordering generalization. Integer arithmetic remains arbitrary precision. Expected ADTs are explicit goldens or derived from a closed-form periodic budget specification, never baseline/candidate results.",
+          "limits": "Measured helper inputs have 128/512/2048 costs; each eight-entry period costs 18, the initial half of periods exactly exhausts budget, then only zero costs are accepted. Explicit empty, singleton, refused/equal, skip-then-fit and >64-bit natural-number cases are correctness-only. Negative budgets/costs are outside Dafny nat domains and are not supplied. No bounded pipeline speedup extrapolation; no execution or speedup claim. One family despite multiple sizes and boundary cases."
+        },
+        {
+          "id": "adt_sequence_builder",
+          "title": "Single-pass Decision flag collector with one sequence materialization",
+          "proposal": "Prototype the actual BatchAdmission.Flags with a tail-recursive ADT walk accumulating flags in reverse, then one reversal and one list-to-tuple conversion. Remove return-path singleton-plus-tuple concatenation. Prepare every valid Decision chain before constructing timed closures; neither timed Flags variant invokes Admit. This is a native prototype, not an implemented compiler optimization or a measured speedup.",
+          "locations": [
+            "examples/paired/batch_admission/dafny/model/Main.dfy:3",
+            "examples/paired/batch_admission/dafny/model/Main.dfy:31",
+            "examples/paired/batch_admission/dafny/model/Main.dfy:37"
+          ],
+          "provenance": "existing",
+          "safety": "Requires the exact valid generated linked Decision constructors and retains the tuple sequence ABI and input order. Each accepted field is collected once; no callbacks or effects exist. Prepared inputs are independently constructed policy-valid chains, and expected flag tuples come from explicit goldens or a closed-form index/zero-cost predicate. No candidate-specific collection or tuple conversion is hidden outside timing.",
+          "limits": "Measured prepared chain lengths are 128/512/2048; correctness-only cases include empty, singleton, all/none acceptance, skipped entries, zero-cost acceptance and large natural-number fields. Admit and input construction are excluded from both baseline and candidate timing. One family despite shared policy datasets with the distinct ADT-producing transformation. No execution or speedup claim."
+        },
+        {
+          "id": "prefix_splice_cursor",
+          "title": "Sorted insertion using a list cursor and one final tuple",
+          "proposal": "Prototype the actual StableRanking.Insert with a timed tuple-to-list conversion, a cursor over the remaining list, a reversed prefix builder, one final prefix reversal/splice and one list-to-tuple conversion. Invoke the actual generated RankedItems.Before comparator at each visited head. Avoid repeated recursive tuple slices and tuple concatenations. This is a native prototype, not an implemented compiler optimization or a measured speedup.",
+          "locations": [
+            "examples/paired/ranked_selection/dafny/model/Ranking.dfy:7",
+            "examples/paired/ranked_selection/dafny/model/Ranking.dfy:18",
+            "examples/paired/ranked_selection/dafny/model/Items.dfy:5",
+            "examples/paired/ranked_selection/dafny/model/Items.dfy:10"
+          ],
+          "provenance": "existing",
+          "safety": "Every supplied items tuple satisfies RankedItems.Sorted: score descending, then natural-number index ascending. Candidate preserves comparator traversal order and uses the actual generated pure comparator; equality inserts before an equal existing item. Item ABI remains {:'RankedItems.Item.Item', index, score}, with arbitrary-precision signed scores and natural-number indices. No claims for opaque or effectful comparators. Expectations use explicit goldens or preselected insertion positions, not baseline/candidate results.",
+          "limits": "Measured lengths 128/512/2048 include lowest-score end insertion requiring a complete nontrivial walk, plus halfway same-score insertion between adjacent even indices. Explicit front, empty, singleton, exact-duplicate, score/index tie and >64-bit signed-score cases are correctness-only. All list preparation specific to the candidate occurs inside its closure. One family despite end/middle datasets. No execution or speedup claim."
+        },
+        {
+          "id": "pure_sort_recognition",
+          "title": "Algorithm-recognition prototype replacing pure insertion sort with native stable sort",
+          "proposal": "Compare the actual unchanged generated StableRanking.Rank insertion-sort implementation with native Enum.sort using the ACTUAL generated DafnyElixir.M_RankedItems.df_Before/2 comparator, including timed tuple/list conversions. Explicitly an algorithm-recognition prototype, NOT a generic safe compiler lowering. Establishing a production transformation requires proving the sort pattern and the comparator properties; no callback or extern reordering claim is made. No measured speedup is asserted.",
+          "locations": [
+            "examples/paired/ranked_selection/dafny/model/Ranking.dfy:23",
+            "examples/paired/ranked_selection/dafny/model/Ranking.dfy:29",
+            "examples/paired/ranked_selection/dafny/model/Items.dfy:2",
+            "examples/paired/ranked_selection/dafny/model/Items.dfy:5"
+          ],
+          "provenance": "existing",
+          "safety": "Specific to the existing pure total RankedItems.Before definition: greater score first, or equal score with left.index <= right.index. Native stable sort retains this non-strict ordering and exact ADT/tuple ABI. Rank has no increasing-index input precondition; explicit cases include unsorted indices, equal-score/different-index items and exact duplicate items. Native sorting changes comparator invocation order/count, so this is NOT safe for arbitrary callbacks, externs, opaque code or exceptions. Independent expectations are literal goldens or descending-score bucket enumeration with ascending original indices, without invoking Rank, Before or the candidate.",
+          "limits": "Two deterministic nontrivial signed-score/tie distributions, each at exactly 64/128/256/512 items, keep source insertion-sort calls bounded; larger traversal sizes are deliberately not used for Rank. Empty, singleton, duplicate, explicit index-tie and >64-bit signed-score cases are correctness-only. Source insertion-sort algorithm is unchanged on the baseline. One family regardless of distributions and sizes. No execution or speedup claim."
+        }
+      ]
+    },
+    {
+      "sources": [
+        "examples/optimization/OpportunityPure.dfy"
+      ],
+      "host": "tools/opportunities/pure.exs",
+      "module": "Opportunity.Pure",
+      "families": [
+        {
+          "id": "repeated_membership_index",
+          "title": "Index a sequence reused for repeated membership queries",
+          "proposal": "The current canonical map already avoids output concatenation and suffix copying, but each xs[0] in members still scans the invariant sequence. Prototype builds a fresh MapSet inside every invocation and then maps the queries, including index construction and all conversions in candidate timing. This is a membership-index opportunity, not another map-kernel claim.",
+          "locations": [
+            "src/DafnyElixir/SequenceRecursion.cs:46-65",
+            "src/DafnyElixir/ElixirEmitter.cs:72-122",
+            "src/DafnyElixir/ElixirEmitter.cs:490-492",
+            "runtime/dafny_elixir_runtime.ex:77-83"
+          ],
+          "provenance": "representative",
+          "safety": "Closed fixture over seq<int>; unbounded integer keys preserve strict equality under MapSet membership, and duplicate invariant members do not affect results. Source membership has no callbacks, heap reads, externs or exceptions on well-typed inputs. A general pass must require an invariant, effect-free sequence and equality/hash semantics identical to Dafny equality; do not extend this claim to opaque callbacks, floats or foreign malformed values. Tuple remains the public sequence ABI.",
+          "limits": "Synthetic representative pattern, not an identified application hot site. Measured-intent datasets use n=128/512/2048 members and queries with alternating hits/misses. Fresh index construction is never cached or hidden in cases/0, even for empty queries. Empty index, empty queries, singleton, duplicates, negatives and 2^100-scale integers have independent golden cases. No execution or measured speedup claim."
+        },
+        {
+          "id": "pure_loop_invariant_hoisting",
+          "title": "Hoist a closed pure generated sum out of a canonical map",
+          "proposal": "Current map lowering emits xs[0] + Total(other) inside every map step. Prototype evaluates the actual generated df_Total(other) exactly once inside each nonempty invocation, then maps additions. It retains the source empty branch before evaluating Total. Total itself remains the existing generated scalar sum; neither map nor sum lowering is counted as a new family.",
+          "locations": [
+            "src/DafnyElixir/SequenceRecursion.cs:46-65",
+            "src/DafnyElixir/SequenceRecursion.cs:153-165",
+            "src/DafnyElixir/ElixirEmitter.cs:80-87",
+            "src/DafnyElixir/ElixirEmitter.cs:101-105",
+            "src/DafnyElixir/ElixirEmitter.cs:409-417"
+          ],
+          "provenance": "representative",
+          "safety": "Only the closed call graph AddInvariant -> Total is in scope: pure total integer addition and structurally terminating sequence recursion, no function-valued parameters, callbacks, externs or heap reads. other is unchanged at every recursion. The candidate guards empty xs before the invariant call, preserving non-evaluation there. Real hoisting must prove this closed effect-free call graph, totality on the input domain and invariant arguments; opaque callback purity is not assumed. Tuple ABI and unbounded integer arithmetic are unchanged.",
+          "limits": "Representative synthetic pattern, not an existing hot-site assertion. Both input lengths are 128/512/2048 for intended measurement, with independent triangular-number expectations. Empty xs, empty other, singleton negatives and cancelling arbitrary-size integers have golden cases. Candidate-specific generated Total computation and tuple/list conversions are charged every invocation. No execution or measured speedup claim."
+        },
+        {
+          "id": "pure_recursive_cse",
+          "title": "Reuse identical calls in a closed pure scalar recurrence",
+          "proposal": "DuplicateTail has base one and otherwise calls DuplicateTail(xs[1..]) twice and adds the results. Current scalar cursor lowering retains the expression tree and both recursive calls. Prototype recurses once per suffix and reuses the returned scalar; it does not return a constant or use exponentiation. This is inter-call common-subexpression reuse, not another suffix-cursor optimization.",
+          "locations": [
+            "src/DafnyElixir/SequenceRecursion.cs:68-94",
+            "src/DafnyElixir/SequenceRecursion.cs:108-130",
+            "src/DafnyElixir/ElixirEmitter.cs:125-160",
+            "src/DafnyElixir/ElixirEmitter.cs:413-414",
+            "src/DafnyElixir/ElixirEmitter.cs:466-484"
+          ],
+          "provenance": "representative",
+          "safety": "The complete recursive function contains only a length guard, base integer one, identical unit-tail self calls and mathematical integer addition. It is terminating and effect-free on seq<int>; no callbacks, externs, exceptions or mutable reads are removed. CSE is unsafe for arbitrary foreign calls without a separate proof. Candidate retains one actual recursive descent and an explicit saved value reused in addition, and returns the same unbounded scalar.",
+          "limits": "Synthetic representative pure recurrence; do not transfer results to existing callback-bearing ScalarKernels.Twice. Exponential baseline is intentionally bounded to lengths 12/16/20 for intended measurement. Empty, negative singleton and signed 2^100-scale input values have exact golden cases. Large expectations use the independent mathematical identity 2^n, never either implementation. No execution or measured speedup claim."
+        },
+        {
+          "id": "batched_sequence_updates",
+          "title": "Batch independent indexed tuple updates into one builder",
+          "proposal": "UpdateSuffix recursively executes xs[start := xs[start] + delta] and advances the numeric index. Current ordinary expression lowering calls checked Runtime.seq_update for each immutable tuple update. Native prototype performs one indexed map and one list-to-tuple build, preserving every prefix element before a possibly nonzero start. This is a specialized transient/builder opportunity, not a change to the public tuple ABI.",
+          "locations": [
+            "src/DafnyElixir/SequenceRecursion.cs:15-28",
+            "src/DafnyElixir/ElixirEmitter.cs:52-60",
+            "src/DafnyElixir/ElixirEmitter.cs:447-448",
+            "runtime/dafny_elixir_runtime.ex:70-75"
+          ],
+          "provenance": "representative",
+          "safety": "Source requires 0 <= start <= |xs| and decreases |xs|-start; the recursive sequence update preserves length and the guard establishes bounds. Each unique index is written exactly once, reads only its own old value and invariant delta, and no later update depends on an earlier write. Closed seq<int> arithmetic is pure and total. Do not generalize to cross-index dependencies, repeated indices, callbacks or externally observable intermediate sequences. Candidate accepts only the same valid-contract domain; public inputs and outputs remain tuples.",
+          "limits": "Representative numeric-index recursion, not an existing application hot-site assertion. Intended sizes 128/512/2048 each cover start=0 and start=floor(n/3), delta=-7. Independent arithmetic-progression prefix/suffix oracle; golden cases cover empty start=0, negative singleton, start=length, preserved nonzero prefix and arbitrary-size signed values. All native conversion/build work is inside the call. No execution or measured speedup claim."
+        },
+        {
+          "id": "closed_form_length_fold",
+          "title": "Replace the proven unit-count recurrence by checked sequence length",
+          "proposal": "Count(xs) is zero on empty input and otherwise 1 + Count(xs[1..]); its ordinary Dafny postcondition proves Count(xs)==|xs|. The existing scalar-cursor optimization removes slices but still traverses the sequence and adds once per element. Prototype uses the checked Runtime.seq_length directly. The new opportunity is an algebraic recurrence identity, not the already-merged scalar cursor.",
+          "locations": [
+            "src/DafnyElixir/SequenceRecursion.cs:68-94",
+            "src/DafnyElixir/ElixirEmitter.cs:125-160",
+            "src/DafnyElixir/ElixirEmitter.cs:374-379",
+            "runtime/dafny_elixir_runtime.ex:26-27"
+          ],
+          "provenance": "representative",
+          "safety": "Only the exact effect-free recurrence with base zero and unit increment over every unit tail is claimed. There are no element reads, callbacks, externs, early exits, effects or other state. The source uses ordinary termination and equality contracts; no axioms, assumptions or verification suppression. Candidate retains Runtime.seq_length's tuple shape check rather than invoking unchecked tuple_size. Valid input domain remains seq<int>, with mathematical integer result.",
+          "limits": "Representative synthetic identity, not an application hot-site claim. Known-construction cardinalities 128/512/2048 are the intended measurements; explicit empty, singleton negative and signed arbitrary-size integer cases are unmeasured golden checks. Large expected values are the independent construction sizes. No execution or measured speedup claim."
+        },
+        {
+          "id": "right_append_reverse_builder",
+          "title": "Build a right-append recursive reverse without intermediate tuples",
+          "proposal": "Reverse(xs[1..]) + [xs[0]] is not the prepend-map shape required by SequenceRecursion.Match. Current ordinary lowering retains recursive suffix values plus sequence concatenation. Prototype converts the tuple once, runs one native reverse and converts the final list once. It is a right-append reverse/builder family, not an unchanged map kernel.",
+          "locations": [
+            "src/DafnyElixir/SequenceRecursion.cs:15-28",
+            "src/DafnyElixir/ElixirEmitter.cs:437-446",
+            "src/DafnyElixir/ElixirEmitter.cs:490",
+            "runtime/dafny_elixir_runtime.ex:35-59",
+            "runtime/dafny_elixir_runtime.ex:62-68"
+          ],
+          "provenance": "representative",
+          "safety": "Closed pure reverse over seq<int> with no callbacks, externs, heap reads or effects in element evaluation; changing traversal/build order is therefore unobservable on valid inputs. The source's empty guard establishes head/slice bounds and structural recursion terminates. Both prototype and generated function preserve tuple ABI, exact element identity, duplicates and arbitrary-size integers. Do not infer safety for callback-bearing reverse patterns without an effect/evaluation-order analysis.",
+          "limits": "Representative fixture, even though a similar callback-bearing negative matcher example exists in examples/optimization/SequenceKernels.dfy:122-125; no claim that this fixture is an existing hot call site. Intended sizes 128/512/2048 use an independent descending arithmetic-sequence oracle. Empty, singleton negative, duplicates, zero and signed arbitrary-size integer golden cases are included. All tuple/list conversions and reverse work are charged inside each invocation. No execution or measured speedup claim."
+        }
+      ]
+    },
+    {
+      "sources": [
+        "examples/paired/round_robin/dafny/model/Main.dfy"
+      ],
+      "host": "tools/opportunities/routing.exs",
+      "module": "Opportunity.Routing",
+      "families": [
+        {
+          "id": "record_wrapped_sequence_builder",
+          "title": "Build a record-contained assignment sequence once",
+          "proposal": "Recognize Route-style recursive record reconstruction and use one indexed state walk/list builder, retaining the outer record metadata and actual Advance policy.",
+          "locations": [
+            "examples/paired/round_robin/dafny/model/Routing.dfy:32-45",
+            "src/DafnyElixir/ElixirEmitter.cs:427-432"
+          ],
+          "provenance": "existing",
+          "safety": "Retain exact constructor tags, initial start field, worker bounds, policy-call order and immutable tuple ABI; this is a prototype, not a proven general datatype rewrite.",
+          "limits": "Measured within real Route domain: workers=16, start=3. No arbitrary callback or invalid foreign-input guarantee."
+        },
+        {
+          "id": "histogram_reduction",
+          "title": "Fuse recursive count/update reconstruction into one histogram",
+          "proposal": "Specialize the pure Counts/Increment composition into one per-invocation keyed reduction and one output tuple.",
+          "locations": [
+            "examples/paired/round_robin/dafny/model/Loads.dfy:31-53"
+          ],
+          "provenance": "existing",
+          "safety": "Requires bounded assignment workers, exact integer counters and pure projections; retain constructor validation and public output order. Integer increments commute; opaque effects may not be reordered.",
+          "limits": "Benchmarks use 1 or 16 workers, within the real Measure pipeline domain. Map construction is included in candidate timing."
+        }
+      ]
+    }
+  ]
+}
