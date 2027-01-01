@@ -295,6 +295,50 @@ For kernel measurements, compile `examples/optimization/ScalarKernels.dfy`; invo
 The real telemetry end-to-end entrypoint remains unchanged. No timing improvement
 is claimed without a same-input before/after measurement.
 
+## Checked tuple slicing
+
+`DafnyElixir.Runtime.seq_slice/3` retains the tuple ABI, exact integer/bound
+validation and established `ArgumentError` message. Empty slices return `{}`;
+full slices return the original tuple. Other windows of at least 64 elements
+covering at least half the input use native tuple-to-list conversion,
+`:lists.nthtail/2`, a bounded `:lists.sublist/2` for non-tail windows, and one
+list-to-tuple conversion. Suffixes reuse the converted list tail without copying
+it into another intermediate list. Smaller or sparse windows still select only
+their requested elements by index, rather than copying a giant tuple to obtain
+a tiny result. The cutoff is a conservative experimental shape strategy, not a
+measured universal crossover or a source-algorithm rewrite; repeated recursive
+tail slicing still has quadratic total copying.
+
+The slice gate verifies `examples/optimization/SliceKernels.dfy` through the
+normal audited compiler path, then exercises actual generated and native
+entrypoints. It covers every valid range for all sequences of length 0–5 over
+`[-1, 0, true]`, adjacent invalid integer bounds, noninteger bounds/non-tuples,
+both sides of the shape cutoffs, tiny windows in a large tuple, nested values
+and closures whose effects/exceptions remain deferred until invocation. It runs
+inside `tests/check.py`, hence inside the Nix compiler gate; run it alone with:
+
+```sh
+nix develop --command python3 tests/check_slices.py
+```
+
+For measurements, compile the fixture without changing its source algorithm:
+
+```sh
+nix develop --command python3 tools/build_backend.py
+nix develop --command python3 tools/compile.py \
+  examples/optimization/SliceKernels.dfy --output /tmp/slice-kernels.ex
+```
+
+Load that generated library in a fresh Elixir VM (`elixir -r
+/tmp/slice-kernels.ex ...`). The generated kernel entrypoints are
+`DafnyElixir.M_SliceKernels.df_Window(tuple, first, limit)` and
+`DafnyElixir.M_SliceKernels.df_Tail(tuple, first)`; the native checked kernel is
+`DafnyElixir.Runtime.seq_slice(tuple, first, limit)`. A native tuple-I/O reference
+is `Tuple.to_list(tuple) |> Enum.slice(first, limit - first) |> List.to_tuple()`.
+Measure large suffixes, broad interiors/prefixes and tiny windows separately,
+with setup/checks outside the kernel clock. No wall-time or reduction thresholds
+are added to the semantic gate, and no speedup is claimed before measurement.
+
 ## What is proved
 
 Dafny proves contracts about the **Dafny source**, assuming its preconditions and
