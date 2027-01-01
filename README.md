@@ -11,7 +11,7 @@ library. The generated code runs on BEAM without a Python, Go or .NET service.
 The compiler still needs testing: a correct source proof cannot rule out a bug
 in the translation.
 
-To try it, [set up the toolchain](docs/development.md#install-the-toolchain), then
+To try it, [enter the locked Nix environment](docs/nix.md#develop-and-test), then
 compile the arithmetic example below. To see the motivating case, compile the
 checkpoint example and read its contracts. It checks when a saved job may resume
 and prevents a second acceptance when the consumed state is retained. It does
@@ -21,10 +21,11 @@ not prove that a database saved that state or that an external service ran once.
 
 ## Try a verified function
 
-With the [toolchain configured](docs/development.md#install-the-toolchain), run
-from the repository root:
+With [Nix installed](docs/nix.md#prerequisites-and-first-use), run from the repository
+root. The locked environment currently targets x86-64 Linux.
 
 ```sh
+nix develop
 python3 tools/build_backend.py
 python3 tools/compile.py examples/BehavioralMatrix.dfy --output generated/matrix.ex
 elixir -r generated/matrix.ex -e 'IO.inspect(DafnyElixir.M_Matrix.df_Arithmetic(-5, 2))'
@@ -50,10 +51,24 @@ when calling generated functions from Elixir. Sequences are tuples, and datatype
 constructors have explicit tags. Native callers still need to supply valid types
 and satisfy the Dafny preconditions.
 
+## Use modules and functions
+
+To compile a source unit with includes, aliases and higher-order functions:
+
+```sh
+python3 tools/compile.py examples/advanced/HigherOrder.dfy examples/advanced/AdditionalRoot.dfy --output generated/advanced.ex
+```
+
+Closures, named function values and cross-module calls run as native Elixir.
+[Native interoperability](docs/development.md#explicit-native-interoperability)
+is a separate opt-in: adapters, macros and OTP hosts are trusted code, not
+verified implementations. The checks run generated policy inside a real
+GenServer and compile it with native modules in a clean Mix project.
+
 ## Check a change
 
 ```sh
-python3 tests/check.py
+nix flake check --print-build-logs
 ```
 
 The gate proves the examples, compiles and runs their Elixir output, compares it

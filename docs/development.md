@@ -3,29 +3,45 @@
 The README is the short path through the project. This guide records the exact
 toolchain, commands, calling convention and evidence boundary.
 
-## Install the toolchain
+## Enter the locked toolchain
 
-The checked environment is Linux with Dafny **4.11.0**, .NET **8** SDK, Python
-**3.10+**, Elixir **1.18.6** and Erlang/OTP **28.5.0.10**. Other platforms are
-untested. Put Elixir/OTP and `dotnet` on `PATH`; alternatively set `DOTNET` to the
-SDK executable. `global.json` selects the .NET 8.0.4xx-or-later feature band within
-.NET 8. There are no project NuGet packages, Mix dependencies or Python packages;
-the plugin references assemblies from the installed Dafny distribution.
+The canonical development and CI environment is the checked-in Nix flake and
+`flake.lock`. See the [Nix guide](nix.md) for installation prerequisites, supported
+platforms, first-download expectations and lock updates.
 
-Install the official [Dafny 4.11.0 release](https://github.com/dafny-lang/dafny/releases/tag/v4.11.0).
-For Linux x64:
+From the repository root:
 
 ```sh
-mkdir -p .tools
-curl --fail --location https://github.com/dafny-lang/dafny/releases/download/v4.11.0/dafny-4.11.0-x64-ubuntu-22.04.zip --output .tools/dafny.zip
-echo 'a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179  .tools/dafny.zip' | sha256sum --check
-unzip -q .tools/dafny.zip -d .tools
-export DAFNY_HOME="$PWD/.tools/dafny"
+nix develop
 ```
 
-`DAFNY_HOME` is the directory containing the `dafny` executable, `DafnyCore.dll`
-and bundled solver—not its parent. The pinned source revision is
+Run the build and compile commands below inside that shell. It supplies the same
+package set used by the flake check, including `DAFNY_HOME`, .NET, Python,
+Elixir and Erlang/OTP. Do not override these with a separate local installation
+when checking reproducibility.
+
+### Manual setup (secondary, not the locked environment)
+
+The previously exercised manual Linux environment used Dafny **4.11.0**, .NET
+**8** SDK, Python **3.10+**, Elixir **1.18.6** and Erlang/OTP **28.5.0.10**.
+That observation is not evidence that a manually installed toolchain has the
+flake's exact package versions or dependency closure.
+
+If you deliberately work outside Nix, install the official
+[Dafny 4.11.0 release](https://github.com/dafny-lang/dafny/releases/tag/v4.11.0)
+and supply compatible .NET, Python and BEAM tools yourself. Put `dotnet`,
+`elixir`, `elixirc` and `mix` on `PATH`; alternatively set `DOTNET` to the SDK
+executable. `global.json` requires the .NET 8.0.400 feature band or a later .NET 8
+feature band. Elixir must provide the native JSON APIs (1.18+) on OTP 27+.
+`DAFNY_HOME` must contain the official `dafny` executable, `DafnyCore.dll`,
+`DafnyRuntime.dll` and bundled solver, not their parent directory.
+The mandatory Dafny source revision is
 `fcb2042d6d043a2634f0854338c08feeaaaf4ae2`.
+
+There are no project NuGet packages, Mix dependencies or Python packages; the
+plugin references the Dafny distribution's assemblies. The Nix environment uses
+the maintained source-built Dafny package, not the manual Ubuntu binary bundle.
+Manual setup does not replace the Nix CI gate.
 
 ## Build and compile
 
@@ -35,14 +51,44 @@ python3 tools/compile.py examples/BehavioralMatrix.dfy --output generated/matrix
 elixir -r generated/matrix.ex -e 'IO.inspect(DafnyElixir.M_Matrix.df_Arithmetic(-5, 2))'
 ```
 
-Compilation runs audit, proof analysis, determinism checking and actual
-`elixirc --warnings-as-errors` compilation. The wrapper has no skip-verification
-option, and the backend rejects unverified/forced compilation. Unsupported input
-must fail explicitly rather than produce an empty or fabricated implementation.
+Compilation runs audit, proof analysis, determinism checking and actual native
+compilation. Structured compiler diagnostics are checked explicitly: warnings,
+including undefined native bindings, fail publication. The wrapper has no
+skip-verification option, and the backend rejects unverified/forced compilation.
+Unsupported source must fail rather than produce an invented implementation.
 
 The output is staged and atomically published only after success. Failure leaves
 any previous output untouched. Check the exit status: an old `.ex` file is not
 proof that the latest compilation succeeded.
+
+### Multiple source files and functions
+
+```sh
+python3 tools/compile.py examples/advanced/HigherOrder.dfy examples/advanced/AdditionalRoot.dfy --output generated/advanced.ex
+```
+
+Includes and roots form one verified compilation unit. The example exercises
+aliases, nested/default modules, mutual recursion, generic higher-order calls,
+captures and nested closures. This is not independent binary-library linking.
+
+### Explicit native interoperability
+
+```sh
+python3 tools/compile.py examples/advanced/Interop.dfy --output generated/interop.ex --native tests/advanced_native.ex --native tests/advanced_host.ex --allow-externs
+```
+
+`--native` supplies trusted `.ex` inputs; repeat it for additional files.
+`--allow-externs` separately authorizes explicit non-ghost pure functions declared
+`{:extern "Native.Module", "function"}` (or an Erlang module such as `":erlang"`).
+It enables the designated external-contract profile, not arbitrary proof escapes.
+Macros and `require` can execute code during compilation. False verification,
+axioms and assumed proofs stay forbidden, including in transitive includes.
+
+Adapters must use the documented value ABI; conversions are explicit. Native
+functions are compiled with the generated code and must also be available when
+the library runs. Native exceptions propagate rather than becoming fake results.
+The gate tests callbacks in both directions, a live GenServer and a clean
+dependency-free Mix project with generated and native modules under `lib/`.
 
 ## Calling the generated library
 
@@ -68,9 +114,20 @@ function's preconditions.
 
 ## Verification
 
+The reproducible CI gate is:
+
 ```sh
-python3 tests/check.py
+nix flake check --print-build-logs
 ```
+
+To run the same test entry point against your working tree in the locked shell:
+
+```sh
+nix develop --command python3 tests/check.py
+```
+
+The latter is useful while editing; unlike the flake check, it does not run in a
+clean Nix build sandbox. The [Nix guide](nix.md) explains that distinction.
 
 The gate builds the plugin, verifies the examples, compiles them with this backend
 and the official Python backend, then compares actual execution. Checkpoint cases
@@ -97,12 +154,35 @@ first attempts and zero accepted repeats. The arithmetic matrix includes 110
 independent Euclidean-division boundaries. These are measured finite cases, not
 a theorem about the compiler. Check CI output for the counts at the current head.
 
+Observed in the locked Nix environment for the staged release:
+
+| Check | Passing observations |
+| --- | ---: |
+| Additional source-level Python/Elixir comparisons | 39 |
+| Native quoted-AST probe families with assertions | 7 |
+| Malformed/invalid native AST rejections | 14 |
+| Advanced negative/publication cases | 26 |
+
+All 33,199 original value/checkpoint comparisons still pass. The base rejection
+count is now 30, not 33: higher-order functions, punctuation-bearing names and
+clean includes moved from rejection cases into positive execution coverage.
+Native FFI/macros, GenServer use and a clean Mix build execute in the same gate.
+The codec represents native AST as typed terms; the generated program is checked
+by the native compiler. Neither the codec nor that compilation is a proof of
+translation correctness or a sandbox.
+
 ## What is proved
 
 Dafny proves contracts about the **Dafny source**, assuming its preconditions and
 the verifier's trusted toolchain. Differential tests provide finite evidence
 about **translation into Elixir**. The emitter, runtime, Python oracle and test
 bridges are not themselves formally proved correct.
+
+Native Elixir functions, macros and host code are explicitly trusted when native
+interop is enabled. Their purity, I/O, process behavior and contracts are not
+proved by Dafny. Native callers must respect the documented value ABI and source
+preconditions. Neither `nix develop` nor a successful test run turns native code
+into a security sandbox; see the [native-code trust scope](nix.md#native-code-and-io-trust).
 
 The checkpoint model uses equality tokens for identities/fingerprints and supplied
 facts for liveness/post-lock admission. Accept-once assumes the returned consumed

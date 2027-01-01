@@ -13,28 +13,47 @@ import tempfile
 from common import PLUGIN, ToolError, dafny_tool, run
 
 
-def compile_source(source: Path, destination: Path) -> None:
-    if not source.is_file() or source.suffix != ".dfy":
-        raise ToolError(f"Expected an existing .dfy source file: {source}")
+def compile_sources(
+    sources: list[Path], destination: Path, native_sources: list[Path], allow_externs: bool,
+) -> None:
+    for source in sources:
+        if not source.is_file() or source.suffix != ".dfy":
+            raise ToolError(f"Expected an existing .dfy source file: {source}")
+    for native in native_sources:
+        if not native.is_file() or native.suffix != ".ex":
+            raise ToolError(f"Expected an existing native .ex source file: {native}")
+        if native == destination:
+            raise ToolError("The generated output must not overwrite a native input file.")
     if destination.suffix != ".ex":
         raise ToolError("The output filename must end in .ex.")
     _, dafny = dafny_tool()
     if not PLUGIN.is_file():
         raise ToolError("Backend is not built. Run: python3 tools/build_backend.py")
-    if shutil.which("elixirc") is None:
-        raise ToolError("Put Elixir 1.18+ and its Erlang/OTP tools on PATH (elixirc is missing).")
-    audit = run([dafny, "audit", str(source)])
+    if shutil.which("elixir") is None:
+        raise ToolError("Put Elixir 1.18+ and its Erlang/OTP tools on PATH (elixir is missing).")
+    source_names = [str(source) for source in sources]
+    audit_command = [dafny, "audit"]
+    if allow_externs:
+        # Print the report without turning expected extern findings into a
+        # warning failure. The backend checks every exact-tree assumption and
+        # permits only explicit native contracts, never arbitrary proof escapes.
+        audit_command += ["--report-format", "txt", "--allow-external-contracts"]
+    audit = run([*audit_command, *source_names])
     print(audit, end="")
-    if "Dafny auditor completed with 0 findings" not in audit.splitlines():
+    if not allow_externs and "Dafny auditor completed with 0 findings" not in audit.splitlines():
         raise ToolError("Dafny audit reported trust findings; no Elixir output was published.")
+    if native_sources or allow_externs:
+        print("Native Elixir code and permitted extern contracts are trusted, not verified implementations.")
+    plugin = str(PLUGIN) + (",allow-externs" if allow_externs else "")
     with tempfile.TemporaryDirectory(prefix="dafny-elixir-") as temporary:
         stem = Path(temporary) / "generated"
         print(run([
-            dafny, "build", "--target", "ex", "--plugin", str(PLUGIN),
+            dafny, "build", "--target", "ex", "--plugin", plugin,
             "--spill-translation",
             "--enforce-determinism", "--analyze-proofs", "--verify-included-files",
             "--optimize-erasable-datatype-wrapper", "false",
-            "--output", str(stem), str(source),
+            *(["--allow-external-contracts"] if allow_externs else []),
+            "--output", str(stem), *source_names, *map(str, native_sources),
         ]), end="")
         generated = stem.with_suffix(".ex")
         if not generated.is_file():
@@ -57,10 +76,17 @@ def compile_source(source: Path, destination: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path)
+    parser.add_argument("sources", nargs="+", type=Path)
     parser.add_argument("--output", "-o", required=True, type=Path)
+    parser.add_argument("--native", action="append", default=[], type=Path,
+                        help="Trusted native .ex input; repeat for multiple files.")
+    parser.add_argument("--allow-externs", action="store_true",
+                        help="Trust explicit native function contracts, not proof bypasses.")
     args = parser.parse_args()
-    compile_source(args.source.resolve(), args.output.resolve())
+    compile_sources(
+        [source.resolve() for source in args.sources], args.output.resolve(),
+        [native.resolve() for native in args.native], args.allow_externs,
+    )
     return 0
 
 

@@ -4,17 +4,19 @@ This guide answers three different questions: what Dafny can currently generate,
 what can be used in a native Elixir host, and what is likely to be added. They are
 not interchangeable. Elixir itself supports much more than this compiler does.
 
-**Current published baseline:** the pure-function experiment. The approved next
-release adds a structural quoted-AST generator, multi-file linking, higher-order
-functions and explicit native interoperability. Those changes are still planned
-here, not counted as supported until their execution checks pass.
+**Verified profile:** pure decision logic generated through structural quoted AST,
+multi-file source units, higher-order functions and explicit native interoperability.
+The locked Nix gate exercises this profile. It is not full Dafny compatibility,
+and an AST representation is not evidence that every native feature is a Dafny
+source feature.
 
 ## Reading the tables
 
 - **Generated** means the compiler emits it for supported Dafny source.
 - **Native only** means it belongs in handwritten Elixir. This is not a claim
   that the compiler generates or verifies it, nor that every integration is tested.
-- **Planned now** means it belongs to the approved staged release.
+- **AST representation** means the codec can express the native form. **AST
+  exercised** additionally means a native compilation/behavior probe covers it.
 - **Likely later** is an engineering assessment, not a commitment or delivery date.
 - **Not planned** means there is no current reason to add that particular mapping;
   the justification is part of the decision, not a missing implementation hidden
@@ -30,31 +32,31 @@ forms express the same computation, and some have no Dafny counterpart at all.
 | --- | --- | --- | --- |
 | Arbitrary-precision integers and booleans | Generated | Keep | These directly match Dafny integer/boolean values without narrowing or truthiness changes. |
 | Atoms | Generated constructor tags | Keep compile-time tags; no arbitrary runtime atom creation | Source declarations provide a finite set of names. Turning external strings into atoms would introduce an unrelated VM-lifetime resource risk. |
-| Floats | Native only | No mapping from Dafny `real` to float; exact rationals likely later | Dafny reals use exact mathematical arithmetic. Floating-point rounding would invalidate that meaning. A native float adapter must be explicitly trusted. |
-| UTF-8 binaries, strings, charlists and Unicode characters | Native only | Character/string support likely later | Byte indexes, Unicode scalar indexes and Dafny character sequences differ. A representation and conversion policy must come before support claims. |
-| Elixir lists and cons patterns | Native only; Dafny sequences use tuples | Native adapters planned now; no silent representation change | Existing generated sequence indexing and equality rely on the tuple ABI. List conversion should be explicit at the boundary. |
-| Tuples | Generated for sequences and datatype values | Keep; native AST tuple forms planned now | A Dafny tuple type is a separate source feature, not automatically supported because the runtime uses Elixir tuples. |
-| Maps, keyword lists and map patterns | Native only | Native AST forms planned now; Dafny maps likely later | Mathematical map equality, keys, updates and iteration need their own checked semantics. Keyword lists are Elixir API conventions, not Dafny maps. |
-| Structs and struct patterns | Native only | Native AST forms planned now; generated structs not currently planned | Tagged tuples already preserve constructor identity. Replacing them with structs would change the ABI without yet adding a source-language guarantee. Native wrappers may use structs. |
-| Bitstrings, binary matching and segment modifiers | Native only | Native AST forms planned now; packing APIs remain interop | Bit-level layout, byte order and binary protocol matching are not implied by a Dafny integer or sequence. Dafny bitvectors are a separate later source feature. |
-| Sigils, regexes, interpolation and heredocs | Native only | Native AST representation planned now; dedicated Dafny syntax not planned | These are Elixir syntax/macros. Dafny source does not contain sigils or interpolation; adapters can expose specific operations with explicit contracts. |
+| Floats | Native AST literal exercised; no Dafny `real` lowering | Exact rationals likely later; no real-to-float substitution | Dafny real arithmetic is exact. Floating-point rounding would change its meaning; native float adapters remain trusted. |
+| UTF-8 binaries, strings, charlists and Unicode characters | Binary/Unicode AST literals exercised; no Dafny string lowering | Character/string support likely later | Byte indexes, Unicode scalar indexes and Dafny character sequences differ. Charlist/heredoc-specific behavior is not claimed from the binary probes. |
+| Elixir lists and cons patterns | Native list AST exercised; Dafny sequences use tuples | Keep explicit native adapters; no silent representation change | Existing generated indexing/equality rely on the tuple ABI. List conversion belongs at a declared boundary; cons patterns are not a new Dafny source feature. |
+| Tuples | Generated sequence/datatype values and native tuple AST exercised | Keep; source tuple types likely later | A Dafny tuple type is separate from the runtime's tuple representation. Raw AST tuples and generated tuple values are distinct constructions. |
+| Maps, keyword lists and map patterns | Native map/keyword AST exercised; no Dafny maps | Dafny maps likely later | Mathematical map equality, keys, updates and iteration need checked semantics. Native keyword lists are API conventions, not Dafny maps. |
+| Structs and struct patterns | Native AST exercised; not generated as Dafny data | Generated structs not currently planned | Tagged tuples already preserve constructor identity. Replacing them would change the ABI without a source guarantee; native wrappers can use structs. |
+| Bitstrings, binary matching and segment modifiers | Sized native bitstring matching exercised | Packing APIs remain interop; bitvectors likely later | Layout, endianness and protocol matching are not implied by an integer/sequence. Dafny bitvector arithmetic is a separate source feature. |
+| Sigils, regexes, interpolation and heredocs | Native forms are representable; no dedicated probes/lowering | Dedicated Dafny syntax not planned | These are native syntax/macros with no direct Dafny counterpart. Their general AST shape is not a claim about every sigil or external implementation. |
 
 ## Modules and functions
 
 | Elixir feature | Current support | Direction | Why |
 | --- | --- | --- | --- |
 | `defmodule` and public functions | Generated | Keep | Each supported Dafny module/function has a stable native module/function name. |
-| Named, nested and default modules | Generated within one Dafny source | Multi-file units planned now | Cross-file resolution must follow Dafny's resolved symbols, not guessed text names. |
-| Cross-module calls, qualification and aliases | Generated for a single source unit | Includes and multiple root files planned now | All declarations must be linked and audited together. Independent precompiled Dafny-library linking is a different, later problem. |
-| Ordinary and mutual recursion | Ordinary recursion generated | Cross-file recursive calls planned now | Dafny checks termination for accepted source; module placement must not change call targets or argument order. Resource exhaustion is not ruled out by a termination proof. |
-| Anonymous `fn`, closures and function values | Not generated | Planned now | Dafny arrow types, lambdas and applications have direct native counterparts, provided lexical binding, captured values and arity are preserved. |
-| Function captures and dynamic function invocation | Not generated | Planned now | A resolved named function can become a native callable. Arbitrary dynamically named modules/functions are not the same feature. |
-| Multiple clauses, pattern matching and pins | `case` patterns generated for datatypes | Full native AST forms planned now | Clause order and binding identity matter. Dafny matching can use `case` without turning every function into a multi-clause definition. |
-| Guards | Native only | Native AST forms planned now; do not turn `requires` into guards | Dafny preconditions are proof assumptions. Adding native guards would be a separate runtime API/error-policy choice, not automatic contract enforcement. |
-| Default arguments and generated arities | No Elixir defaults emitted | Native AST forms planned now; optional wrapper APIs later | Dafny resolves its own calls. Extra native arities would need collision checks and a defined default/precondition policy. |
-| Private functions and delegation | No private/delegate syntax emitted | Native AST forms planned now; emit only if useful | Fully qualified public generated calls already work. `defp` or `defdelegate` is not necessary for source correctness. |
-| Quoted or punctuation-bearing names | Restricted in the original emitter | Planned now through atom-safe AST | Names should be preserved rather than lossy-renamed into collisions or interpolated into source strings. |
-| Native Elixir/Erlang calls | Rejected as Dafny externs | Explicit opt-in planned now | External contracts, argument representation, exceptions and purity are trusted assumptions, not verified implementations. Adapters must make conversions explicit. |
+| Named, nested and default modules | Generated and tested across files | Keep whole-unit compilation | Cross-file resolution follows resolved Dafny symbols, not text-name guesses. |
+| Cross-module calls, qualification and aliases | Includes and multiple root files tested | Independent precompiled-library linking later | Every declaration is linked and audited in one source unit. Linking precompiled contracts/ABIs is a different problem. |
+| Ordinary and mutual recursion | Generated and exercised | Keep | Dafny checks termination of accepted source; module placement must preserve call targets. A termination proof does not rule out resource exhaustion. |
+| Anonymous `fn`, closures and function values | Generated and tested, including nested/generic values | Keep | Arrow types and lambdas have native counterparts when binding identity, capture and arity are preserved. |
+| Function captures and dynamic function invocation | Generated and tested | Keep resolved callable identity | Named functions become native callables. Arbitrarily selected module/function strings are not the same feature. |
+| Multiple clauses, pattern matching and pins | Datatype `case` generated; native clauses/pins exercised | Dedicated multi-clause lowering only when useful | Clause order and binding identity matter; not every Dafny function needs multiple native clauses. |
+| Guards | Native AST exercised; no automatic `requires` guards | Runtime contract checking would be a separate API decision | Preconditions remain proof assumptions. Adding guards changes native error/API behavior rather than proving arbitrary callers correct. |
+| Default arguments and generated arities | Native AST exercised; no generated default-arity API | Optional wrappers later if needed | Extra native arities need collision checks and a defined default/precondition policy. |
+| Private functions and delegation | Representable; not emitted or separately exercised | Emit only if useful | Fully qualified public generated calls already work; these spellings are not necessary for source correctness. |
+| Quoted or punctuation-bearing names | Generated and tested without collisions | Keep exact names | Explicitly quoted definition heads preserve names through published-source formatting instead of lossy renaming. |
+| Native Elixir/Erlang calls | Opt-in wrappers/functions/macros/callbacks exercised | Keep explicit trust and adapters | External contracts, purity, exceptions and representations are trusted, not proved. Default compilation still rejects extern permission. |
 | Pipelines and `then`/`tap` style APIs | Native only | No dedicated code-generation requirement | Explicit calls express the same computation. Choosing pipeline syntax is an idiomatic formatting decision, not a language-support milestone. |
 
 ## Control flow and matching
@@ -62,38 +64,38 @@ forms express the same computation, and some have no Dafny counterpart at all.
 | Elixir feature | Current support | Direction | Why |
 | --- | --- | --- | --- |
 | `if`, `case` and short-circuit boolean operations | Generated | Keep | Branch selection and lazy evaluation preserve well-formedness checks such as avoiding division by zero. Dafny booleans do not use Elixir's general truthiness rules. |
-| `unless`, `cond` and `with` | Native only | Native AST forms planned now; dedicated lowering only when useful | Existing conditional/match forms can represent supported Dafny computations. These native spellings do not by themselves add Dafny source semantics. |
-| Match assignment, rebinding and lexical scopes | Internal bindings generated | Full AST/hygiene checks planned now | Elixir rebinding is not a mutable Dafny variable store. Each source binding needs an identity; same-spelled variables must not capture one another. |
-| Comprehensions, generators, filters and `reduce` | Native only | Native AST forms planned now; finite Dafny comprehensions likely later | Source bounds, evaluation order and collection semantics must be specified. The compiler must not assume an unbounded mathematical domain is enumerable. |
-| `Enum` and `Stream` | Native only | Explicit native adapters planned now | These libraries use native Enumerable values and laziness. A tuple-backed Dafny sequence cannot silently be treated as a native list or stream. |
-| Exceptions, `raise`, `try`, `rescue`, `catch` and `after` | Runtime domain errors exist; no Dafny exception lowering | Native AST forms planned now | Native exceptions and cleanup must be tested at the boundary. Catching an error and returning an invented Dafny success value would be wrong. |
-| `throw` and `exit` | Native only | Interop only unless a source lowering needs them | Control-transfer signals and process exits have different meanings. They should not appear as accidental substitutes for source return values. |
+| `unless`, `cond` and `with` | `cond`/`with` AST exercised; `unless` representable | Dedicated lowering only when useful | Existing conditionals/matches express supported Dafny computations. Native spellings do not add source semantics. |
+| Match assignment, rebinding and lexical scopes | Generated bindings and native hygiene probes exercised | Keep binding identities | Elixir rebinding is not a mutable Dafny store; same-spelled variables must not capture one another. |
+| Comprehensions, generators, filters and `reduce` | Native `for` exercised; no Dafny comprehension lowering | Finite Dafny comprehensions likely later | Source bounds, order and collection semantics need a definition. General reduce/filter combinations are not claimed from one probe. |
+| `Enum` and `Stream` | Explicit native adapters exercised; native laziness not claimed | Keep conversions explicit | Native Enumerable values differ from tuple-backed sequences; a list or lazy stream is not a silent substitute. |
+| Exceptions, `raise`, `try`, `rescue`, `catch` and `after` | Native AST and propagated FFI exception exercised | No Dafny exception lowering promised | Boundary failures and cleanup have observable behavior; an error must not become an invented success value. |
+| `throw` and `exit` | Throw/catch exercised; exit remains native-only | Interop only unless a source lowering needs it | Control signals and process termination differ from ordinary source return values. |
 | Imperative loops and mutable variables | Not supported as Dafny source | Likely later with a defined state/control-flow model | BEAM values are immutable. A faithful lowering must preserve loop state, early returns, breaks and simultaneous assignments. Syntax generation alone does not do that. |
-| `send`, `receive`, selective matching and `after` timeouts | Native only | Native AST/host tests planned now; no automatic actor lowering | A sequential Dafny function does not specify mailbox order, process ownership or a timeout policy. The compiler should not invent them. |
+| `send`, `receive`, selective matching and `after` timeouts | Native message/timeout AST exercised | No automatic actor lowering | A sequential function does not specify mailbox ordering, ownership or timeout policy. The compiler should not invent them. |
 
 ## Metaprogramming and contracts
 
 | Elixir feature | Current support | Direction | Why |
 | --- | --- | --- | --- |
-| Native quoted AST terms and metadata | Emitter currently writes source text | Planned now | Structural terms avoid source escaping and give the native compiler authority over syntax. Valid AST is not proof of correct semantics. |
-| `quote`, `unquote` and splicing | Native only | Native AST forms planned now; Dafny metaprogramming not planned | These are compile-time Elixir facilities, not Dafny proof terms. They can be represented without claiming a source-language equivalent. |
-| Macros, `require` and compile-time expansion | Native only | Explicit trusted native integration planned now | Macro expansion can execute arbitrary compile-time code. It needs an explicit trust boundary and correct module ordering. |
-| `alias` and `import` | Native host facilities; Dafny aliases resolved statically | Native AST forms planned now | Generated fully qualified calls avoid accidental imports and shadowing. Native alias/import syntax is not needed to preserve a resolved Dafny call. |
-| Module attributes and documentation | Handwritten only | Native AST forms planned now; generated docs likely later | Useful developer metadata can be emitted, but unknown attributes must not silently alter generated representation or verification policy. |
-| Typespecs, `@spec`, `@type` and Dialyzer | Not emitted | Likely later as supplementary tooling | Typespecs can improve native ergonomics but cannot express or prove every Dafny precondition. They must not be marketed as replacement proofs. |
-| Behaviours, callbacks and `@impl` | Native only | Native host/AST checks planned now | A callback may run in another process and under framework rules. A verified callback's input contract is not proof of the surrounding framework. |
-| Protocols, `defimpl` and deriving | Native only | Native AST forms planned now; direct Dafny-trait mapping undecided | Dafny inheritance, generic bounds, dispatch and type tests are not automatically equivalent to Elixir protocol dispatch. Those semantics need a separate design. |
-| `__MODULE__`, `__ENV__`, `__DIR__`, `__CALLER__`, `super` | Native only | Contextual native AST tests planned now; automatic Dafny mapping not planned | These depend on Elixir compilation or overridable-definition context. Dafny source generally has no matching operation. |
+| Native quoted AST terms and metadata | Typed codec, validation, formatting and direct native compilation exercised | Keep structural generation | All native AST forms use the recursive term vocabulary. Formatting is not a general lossless metadata serialization contract, and valid syntax is not correct semantics. |
+| `quote`, `unquote` and splicing | Quote/unquote expansion exercised; splicing representable | Dafny metaprogramming not planned | These are compile-time native facilities, not proof terms. Splicing-specific execution is not separately claimed. |
+| Macros, `require` and compile-time expansion | Native AST and opt-in extern macro exercised | Keep explicit trust | Expansion can execute arbitrary compile-time code; module ordering and the trust boundary must stay visible. |
+| `alias` and `import` | Native AST exercised; Dafny aliases resolved statically | Keep qualified generated calls | Resolved calls avoid accidental import/shadowing; native spellings are not required for their correctness. |
+| Module attributes and documentation | Callback/behaviour attributes exercised; generated docs not added | Generated docs likely later | Metadata can improve ergonomics, but unknown source attributes must not silently alter representation or verification policy. |
+| Typespecs, `@spec`, `@type` and Dialyzer | Callback type AST exercised; general generated specs not emitted | Likely later as supplementary tooling | Native typespecs cannot express or prove every Dafny precondition. No Dialyzer proof claim is made. |
+| Behaviours, callbacks and `@impl` | Native callback AST/host exercised | Keep native integration | Callback input contracts do not prove the framework, another process or its scheduling behavior. |
+| Protocols, `defimpl` and deriving | Native protocol/implementation dispatch exercised; deriving not separately checked | Direct Dafny-trait mapping undecided | Inheritance, generic bounds, dispatch and type tests do not automatically match native protocols. |
+| `__MODULE__`, `__ENV__`, `__DIR__`, `__CALLER__`, `super` | Representable in native AST; dedicated contextual cases not claimed | Automatic Dafny mapping not planned | These depend on native compilation/overridable-definition context, usually with no corresponding source operation. |
 | Runtime source evaluation and arbitrary code injection | Not generated | Not planned as a verified backend feature | Evaluating source strings would bypass the typed source boundary. A native application may choose to do it, but that code remains outside Dafny's proof. |
 
 ## OTP and development tools
 
 | Elixir feature | Current support | Direction | Why |
 | --- | --- | --- | --- |
-| Generated functions called from ordinary native modules | Available through the documented ABI | Integration checks planned now | Callers must supply the right values and satisfy preconditions; the source proof does not validate arbitrary native callers. |
-| GenServer, Agent, Task and callbacks | Native only | Real GenServer/callback integration checks planned now | Pure generated policy functions can be used inside a native process. Mailbox behavior, mutable server state and failure recovery are not thereby proved. |
-| Supervisors and applications | Native only | Native host integration, not automatic generation | Restart strategy and ownership are application decisions, not consequences of a Dafny function body. |
-| Mix projects, compilation and releases | Manual source integration | Dependency-free Mix execution check planned now | A real build must resolve native/generated modules and report warnings/errors. Generating an entire application's release configuration is not necessary to be a compiler backend. |
+| Generated functions called from ordinary native modules | Documented ABI exercised | Keep | Native callers still need valid inputs and preconditions; source proofs do not validate arbitrary callers. |
+| GenServer, Agent, Task and callbacks | Live GenServer/callback integration exercised; Agent/Task native-only | No automatic process generation | Pure policy can run inside a native process. Mailboxes, server state, scheduling and recovery are not thereby proved. |
+| Supervisors and applications | Native only; restart strategies not exercised | Native host integration, not automatic generation | Restart strategy and ownership are application decisions, not consequences of a pure function body. |
+| Mix projects, compilation and releases | Clean dependency-free Mix compilation/execution exercised | Keep source integration; no release generator promised | Builds must resolve modules and reject diagnostics. Generating an entire application's release policy is a separate concern. |
 | Distribution and remote nodes | Native only | Not planned as automatic source lowering | Network partitions, serialization, node identity and availability require a distributed protocol, not just module calls. |
 | ETS, process dictionaries and `persistent_term` | Native only | A mutable-runtime design may use them later | Their ownership, lifetime and concurrency rules are not equivalent to a Dafny heap. No hidden store should be introduced without documenting that model. |
 | Ports, NIFs and external resources | Native only | Explicit native adapters only | Native resource lifetime, failures and memory safety sit outside source proofs. A general backend cannot infer a safe resource policy. |
@@ -106,6 +108,14 @@ native Elixir with observable results and adjacent negative checks. AST-only for
 need real quoted-AST compilation and behavior tests in their legal context. A
 call to `Macro.validate/1` alone does not check guards, symbol resolution, macro
 availability or semantic correctness.
+
+The gate currently exercises 39 source-level Python/Elixir comparisons, seven
+native AST probe families, 14 malformed/invalid AST cases and 26 advanced
+failure/publication cases, alongside the original behavioral/checkpoint tests.
+It includes actual FFI, a live GenServer and a clean Mix build. The named
+`SOURCE_COVERAGE` and `AST_COVERAGE` entries in `tests/check_advanced.py` and
+`tests/advanced_ast.py` point to those behaviors. They are representative
+execution evidence, not an exhaustive proof of every keyword/context combination.
 
 The [development guide](development.md#verification) links the executable gate.
 Future changes must update this guide when their behavior changes; there is no
