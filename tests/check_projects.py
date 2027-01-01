@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run six real Mix projects and compare independent native/model implementations.
+"""Run real Mix project pairs and compare independent native/model implementations.
 
 The Python expectations below specify domain behavior independently of both
 Elixir implementations. Dafny sources are verified, audited and compiled with
@@ -8,6 +8,7 @@ All generated code and Mix artifacts stay in temporary project copies.
 """
 from __future__ import annotations
 
+import argparse
 import itertools
 import json
 from pathlib import Path
@@ -19,13 +20,14 @@ import tempfile
 sys.dont_write_bytecode = True
 
 from check_advanced import compile_command, observations, require, run
+from project_cases import (
+    access_policy, inventory_reservation, ledger_commands, ranked_selection,
+    retry_schedule, round_robin, telemetry_pipeline,
+)
+from project_cases.common import integer
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECTS = ROOT / "examples/paired"
-
-
-def integer(value):
-    return type(value) is int
 
 
 def invoice_expected(value):
@@ -151,15 +153,32 @@ def workflow_inputs():
     yield from (None, False, [], 17, "workflow", {})
 
 
-def run_projects(scratch: Path) -> None:
-    """Exercise an already-built backend; never builds the plugin implicitly."""
+PROJECT_CASES = (
+    ("invoice", invoice_inputs, invoice_expected),
+    ("batch_admission", batch_inputs, batch_expected),
+    ("workflow", workflow_inputs, workflow_expected),
+    ("inventory_reservation", inventory_reservation.inputs, inventory_reservation.expected),
+    ("ledger_commands", ledger_commands.inputs, ledger_commands.expected),
+    ("retry_schedule", retry_schedule.inputs, retry_schedule.expected),
+    ("telemetry_pipeline", telemetry_pipeline.inputs, telemetry_pipeline.expected),
+    ("access_policy", access_policy.inputs, access_policy.expected),
+    ("ranked_selection", ranked_selection.inputs, ranked_selection.expected),
+    ("round_robin", round_robin.inputs, round_robin.expected),
+)
+
+
+def run_projects(scratch: Path, *, project_names: list[str] | None = None) -> None:
+    """Exercise selected pairs with an already-built backend; default is all pairs."""
+    requested = set(project_names or ())
+    unknown = requested - {name for name, _, _ in PROJECT_CASES}
+    if unknown:
+        raise ValueError(f"Unknown project pairs: {sorted(unknown)}")
+    selected = tuple(pair for pair in PROJECT_CASES if not requested or pair[0] in requested)
     destination = Path(scratch) / "paired-projects"
     destination.mkdir(parents=True)
     shutil.copyfile(PROJECTS / "runner.exs", destination / "runner.exs")
     total = rejected = 0
-    for name, inputs, expected in (("invoice", invoice_inputs, invoice_expected),
-                                   ("batch_admission", batch_inputs, batch_expected),
-                                   ("workflow", workflow_inputs, workflow_expected)):
+    for name, inputs, expected in selected:
         pair = destination / name
         shutil.copytree(PROJECTS / name, pair,
                         ignore=shutil.ignore_patterns("_build", "generated", ".elixir_ls"))
@@ -189,15 +208,19 @@ def run_projects(scratch: Path) -> None:
               f"({negative} invalid inputs); both Mix/ExUnit projects passed")
         total += len(cases)
         rejected += negative
-    print(f"Paired projects: 3 pairs / 6 real Mix projects; {total} input cases, "
+    print(f"Paired projects: {len(selected)} pairs / {len(selected) * 2} real Mix projects; {total} input cases, "
           f"{total * 2} implementation/reference comparisons, {rejected} invalid inputs")
     print("Finite differential evidence, not a proof of Elixir equivalence or external I/O behavior.")
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project", action="append", choices=[name for name, _, _ in PROJECT_CASES],
+                        help="Run one project pair; repeat to select several. Default: all pairs.")
+    args = parser.parse_args()
     run([sys.executable, ROOT / "tools/build_backend.py"])
     with tempfile.TemporaryDirectory(prefix="dafny-elixir-paired-") as directory:
-        run_projects(Path(directory))
+        run_projects(Path(directory), project_names=args.project)
 
 
 if __name__ == "__main__":

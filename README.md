@@ -65,20 +65,21 @@ is a separate opt-in: adapters, macros and OTP hosts are trusted code, not
 verified implementations. The checks run generated policy inside a real
 GenServer and compile it with native modules in a clean Mix project.
 
-## Compare three small projects
+## Compare ten small projects
 
-The [paired sample projects](examples/paired/README.md) implement invoice pricing,
-ordered batch admission and workflow transitions twice: handwritten Elixir and
-verified Dafny compiled to Elixir. Each is a real Mix project with shared
-acceptance tests.
+The [paired sample projects](examples/paired/README.md) implement ten decision
+libraries twice: handwritten Elixir and verified Dafny compiled to Elixir. All
+twenty are real Mix projects with shared acceptance tests. Examples include
+multi-module command interpreters and multi-stage `|>` pipelines that call
+generated functions, not just native wrappers around a single result.
 
 ```sh
 python3 tests/check_projects.py
 ```
 
-The comparison runs all six projects against an independent set of expected
-results, including invalid inputs, rounding, large integers and state boundaries.
-It is also part of the full Nix gate below.
+The comparison runs all twenty projects against independent expected results,
+including command traces, intermediate pipeline stages, invalid inputs, rounding,
+large integers and state boundaries. It is also part of the full Nix gate below.
 
 ## Check a change
 
