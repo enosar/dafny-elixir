@@ -422,6 +422,168 @@ Build/proof diagnostics go to stderr; stdout is a JSON report including runtime
 environment, repetition counts, timing medians and reductions. Generated
 libraries remain in temporary directories. Timing is never a unit-test threshold.
 
+## Calls, chains, cases and pattern matching
+
+This focused investigation compares unchanged generated code at
+`6a929dd5478132752f96bf1abc7c5c19c032fafd` with complete native prototypes.
+**No call-specialization, case-rewriting or pipeline-fusion pass is implemented
+by these probes.** Removing source-level wrappers is not automatically a runtime
+improvement: inspect the compiled BEAM before adding an emitter optimization.
+
+The call/pattern fixtures checked 193 independent exact cases and 39 observable
+callback/order/throw/exception scenarios. Empty inputs, signed and arbitrary-size
+integers, captured environments, overlapping patterns and unused-but-evaluated
+arguments are included. Fifty-seven cases were timed in the locked Elixir
+1.18.4 / OTP 28 environment with six schedulers, using the same seven-trial,
+fresh-process protocol as the opportunity harness. Both composed-map variants
+retain the same checked sequence-length/index helpers. Setup inside each
+candidate, intermediate-stage work, builders and final tuples are charged.
+
+| Focus | Observed generated/native speedup | Interpretation |
+|---|---:|---|
+| Same-module dispatch | 1.00–1.20× | Small; remote/local replacement is not semantics-neutral |
+| Static wrapper chains, depths 4/16/32 | 1.53–3.43× | Bounded known-body specialization is worth investigating |
+| Known higher-order target/capture | 1.80–2.92× | Separate literal function captures from real environments |
+| Per-element composed closure | 1.19–1.45× | Preserve opaque `f` then `g`; handwritten cursor also differs |
+| Closed access-policy stage fusion | 1.57–2.18× | Existing multi-module example, not a generic callback pipeline |
+| Closed access-policy scalar replacement | 1.63–3.22× | Preserve all decision fields and the final tuple ABI |
+| Eight-way ADT cases | 0.88–1.23× | Native function clauses are not a reliable improvement |
+| Repeated record projections | 1.005× | BEAM already shares tag checks and field extraction |
+| Nested constructor patterns | 0.82–1.15× | Smaller dispatch code is not a consistent timing win |
+| Small let/captured arithmetic | 1.006× | BEAM already removes these wrappers |
+| Closed constructor-to-projection chain | 2.62× | Real calls/temporary record can be removed for this pure fixture |
+
+These are microbenchmark ranges, including regressions—not 10× results, additive
+gains, confidence intervals or whole-application latency estimates. The last
+constructor row still evaluates every original field expression in order.
+Allocation bytes were not measured.
+
+The report-only disassembler found:
+
+- Generated eight-way dispatch and native body `case` have the same opcode
+  counts, including one `select_val`. The emitter already uses native cases.
+- Ten record projections over eight fields compile to one tag test and eight
+  extractions in both variants. The small-let example has no calls, closures or
+  tuple allocation in either variant.
+- A named external function capture is a literal, not a new captured closure.
+  `Make` and `Compose` do contain `make_fun3` with one and two captured registers;
+  `Apply` contains `call_fun`. The inspector follows same-module static calls and
+  closure bodies, including the generated private map cursor.
+- Source remote tail calls can already use `call_ext_only`; qualification does
+  not inherently defeat tail-call elimination.
+- Native `|>` syntax and equivalent nested calls have the same opcode counts
+  and call instructions. Optimize surviving work, not the pipe operator.
+
+Three counterexamples constrain any implementation. A retained remote-call
+closure observes newly loaded code while its local-call counterpart retains the
+old callee. Replacing public body cases with function-head patterns changes
+unmatched-input `CaseClauseError` into `FunctionClauseError`. Fusing two maps with
+opaque callbacks changes both the callback tape and where a throw stops work.
+The harness executes these observations; equal returned values alone are not
+enough. Dafny does not prove the native callbacks pure.
+
+Proposed production work must therefore be separate, conservative PRs: first
+known immediate closure/application beta reduction with once-only ordered
+argument/capture bindings; then bounded closed-body specialization with explicit
+hot-code policy, recursion/SCC and code-growth limits; then fusion/scalar
+replacement only for a proved closed effect-free stage graph. Keep generic
+dynamic dispatch, validation, failure behavior and the public ABI as fallbacks.
+Preserve first-match priority and ignored subtrees when considering nested
+patterns; do not add case/getter/let rewrites that BEAM already performs.
+
+```sh
+nix develop --command python3 tests/check_call_patterns.py
+nix develop --command python3 tools/benchmark_opportunities.py --inspect-beam \
+  --families static_wrapper_chains per_element_composed_closure closed_chain_scalar_replacement
+nix develop --command python3 tools/benchmark_opportunities.py --inspect-beam \
+  --families native_case_dispatch record_projection_binding nested_constructor_patterns let_and_constructor_projection
+```
+
+The semantic gate is part of `tests/check.py`; it never asserts timings or BEAM
+layout. `--inspect-beam` adds full instruction listings, opcode/guard/call/closure
+summaries, reachable same-module bodies and the two-version hot-code observation.
+It is optional and deliberately report-only. The complete catalog now contains
+25 families; default check-only mode checked 348 exact cases and 39 semantic
+observations without running timers or loading the disassembler/hot-code probe.
+
+## Additional 10× opportunities — prototypes, not implemented passes
+
+The preceding section measures changes already implemented in the backend.
+This investigation instead compares current generated code at
+`6a929dd5478132752f96bf1abc7c5c19c032fafd` against complete native Elixir
+optimization prototypes. **These are potential improvements, not fifteen new
+compiler features or end-to-end speedup guarantees.** Nine families use existing
+example kernels; six use new representative, verified Dafny patterns that are
+not claimed to be existing application hot spots.
+
+The production audit found zero findings; Dafny reported `58 verified, 0 errors`.
+Generated code and all native probes compiled with Elixir warnings-as-errors.
+The harness checked 155 exact-result cases, including empty/singleton inputs,
+negative and arbitrary-size integers, constructor tags, stable ties and domain
+boundaries. It measured 74 nontrivial cases with seven fresh monitored processes
+per variant, two warmups and separately calibrated repetition counts. Candidate
+index construction, invariant computation and representation conversions are
+included in its clock; input construction, compilation, startup and checks are
+excluded. These local observations used Elixir 1.18.4 / OTP 28, six schedulers.
+
+Each row below is a qualifying example, not the minimum improvement over all
+inputs. Related call sites share one family: Eligible/Schedule are grouped, as
+are Zeros/Backoff. Several families can share future cursor/builder machinery;
+they are not additive, independent compiler passes.
+
+| Area | Source scope | Size | Generated µs | Prototype µs | Speedup |
+|---|---|---:|---:|---:|---:|
+| State-carrying sequence traversal | existing | 2048 | 15875.462 | 49.105 | 323.30× |
+| Lockstep traversal of two sequences | existing | 2048 | 39260.595 | 65.478 | 599.60× |
+| Counted sequence construction | existing | 16 | 1.318 | 0.034 | 38.71× |
+| Linked-ADT construction | existing | 2048 | 12092.152 | 68.512 | 176.50× |
+| ADT-to-sequence collection | existing | 2048 | 11315.228 | 24.035 | 470.79× |
+| Sorted prefix splice/insertion | existing | 2048 | 33949.711 | 75.017 | 452.56× |
+| Pure sorting algorithm recognition | existing | 512 | 175646.928 | 59.957 | 2929.55× |
+| Sequence inside a returned record | existing | 2048 | 54082.304 | 122.934 | 439.93× |
+| Histogram/count-update fusion | existing | 2048 | 46252.353 | 316.509 | 146.13× |
+| Repeated membership index | representative | 2048 | 12375.834 | 403.394 | 30.68× |
+| Pure loop-invariant hoisting | representative | 2048 | 53795.173 | 69.737 | 771.40× |
+| Identical recursive-call reuse | representative | 12 | 37.559 | 0.051 | 732.21× |
+| Batched independent tuple updates | representative | 2048 | 4015.977 | 37.704 | 106.51× |
+| Count-to-length algebraic identity | representative | 128 | 0.584 | 0.008 | 76.68× |
+| Right-append reverse builder | representative | 2048 | 71587.080 | 21.788 | 3285.59× |
+
+Most sizes are sequence lengths. The counted-construction row uses the existing
+Zeros helper at 16 workers, within the real caller's 1–16 worker domain; recursive
+call reuse uses a bounded exponential example of depth 12. Tiny length/count
+operations are microbenchmarks, not application latency estimates.
+
+**Non-wins and bounds matter.** Backoff has a real `count <= 32` contract: its
+largest tested uncapped/capped cases improved only 6.62×/6.24×, so it is not counted
+as a separate 10× win. Membership indexing improved only 3.30× at the smallest
+tested size and reached 10× only at 2048. Some small update cases also missed 10×.
+Large helper results are never extrapolated past a caller's bounded domain.
+
+Reproduce the complete report, or just verify selected exact cases:
+
+```sh
+nix develop --command python3 tools/benchmark_opportunities.py
+nix develop --command python3 tools/benchmark_opportunities.py \
+  --check-only --families closed_form_length_fold
+```
+
+The JSON report retains every measured row, repetition counts, reductions and
+environment, rather than only the examples above. The catalog at
+`tools/opportunities/catalog.json` records exact source locations, proposed
+changes, provenance, safety requirements and limits. Generated libraries and
+BEAM files stay in temporary directories. Unknown family names fail explicitly;
+check-only mode does not run timing trials.
+
+Before any production optimization, a separate PR must implement conservative
+AST matching and preserve the public tuple/ADT ABI, validation/errors, callback
+order, captures and fallback behavior. CSE/hoisting require a closed effect-free
+call graph, not an assumption that native or opaque callbacks are pure.
+Sort/histogram recognition changes algorithm/evaluation order and needs its own
+equivalence argument. These probes exercise valid source domains, not every
+invalid foreign input; they are not proofs of translation or native correctness.
+Allocation bytes and full application/service latency were not measured.
+
 ## What is proved
 
 Dafny proves contracts about the **Dafny source**, assuming its preconditions and
