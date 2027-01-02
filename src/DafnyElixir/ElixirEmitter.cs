@@ -53,7 +53,7 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
           (body, kernel) = EmitSequenceMap(arguments, recursion);
         } else if (SequenceFilter.Match(function) is { } filter) {
           (body, kernel) = EmitSequenceMap(arguments,
-            new SequenceRecursionPlan(filter.Sequence, filter.Element), filter);
+            new SequenceRecursionPlan(filter.Sequence, filter.Element, filter.KeptCall), filter);
         } else if (SequenceRecursion.MatchScalar(function) is { } scalar) {
           (body, kernel) = EmitScalarSequence(function, arguments, scalar);
         } else {
@@ -75,18 +75,6 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
     var index = Fresh();
     var size = Fresh();
     var accumulator = Fresh();
-    AstTerm element;
-    AstTerm? predicate = null;
-    sequenceCursor = new SequenceCursor(recursion.Sequence, index, size);
-    try {
-      element = Expr(recursion.Element);
-      if (filter != null) {
-        predicate = Expr(filter.Predicate);
-      }
-    } finally {
-      sequenceCursor = null;
-    }
-
     var parameters = new AstTerm[arguments.Count + 3];
     arguments.CopyTo(parameters);
     parameters[^3] = index;
@@ -98,27 +86,52 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
     initial[^2] = Call("seq_length", Variable(recursion.Sequence));
     initial[^1] = Ast.List();
 
-    var next = (AstTerm[])parameters.Clone();
-    next[^3] = Ast.Call("+", index, Ast.Int(1));
-    // The element is evaluated once before the tail call, just as the original
-    // prepend evaluated its head before visiting the tail. Captures keep this index.
-    next[^1] = Ast.List(Ast.Call("|", element, accumulator));
+    AstTerm Step(FunctionCallExpr call, bool keep) {
+      // Keep each argument as an expression over OLD parameter bindings. Elixir
+      // evaluates these left-to-right; rebinding state here would break parallel
+      // updates and closures capturing the state of this particular iteration.
+      var next = new AstTerm[parameters.Length];
+      var runtimeIndex = 0;
+      var stateChanges = false;
+      for (var i = 0; i < call.Args.Count; i++) {
+        var parameter = call.Function.Ins[i];
+        if (!parameter.IsGhost) {
+          var isSequence = ReferenceEquals(parameter, recursion.Sequence);
+          stateChanges |= !isSequence && !SequenceRecursion.IsVariable(call.Args[i], parameter);
+          next[runtimeIndex++] = isSequence ? Variable(recursion.Sequence) : Expr(call.Args[i]);
+        }
+      }
+      var element = keep ? Expr(recursion.Element) : null;
+      var head = keep && stateChanges ? Fresh() : element;
+      next[^3] = Ast.Call("+", index, Ast.Int(1));
+      next[^2] = size;
+      next[^1] = keep ? Ast.List(Ast.Call("|", head!, accumulator)) : accumulator;
+      var invoke = Ast.Call(name, next);
+      // Preserve the old invariant-argument instruction order. Only changed
+      // arguments require a head binding before the call's argument expressions.
+      return keep && stateChanges ? Ast.Block([Ast.Call("=", head!, element!), invoke]) : invoke;
+    }
+
+    AstTerm step;
+    sequenceCursor = new SequenceCursor(recursion.Sequence, index, size);
+    try {
+      step = Step(recursion.RecursiveCall, true);
+      if (filter != null) {
+        var skip = Step(filter.SkippedCall, false);
+        // Exchange branches rather than negating foreign callback results.
+        step = Ast.Call("if", Expr(filter.Predicate), Ast.Keyword(
+          ("do", filter.KeepWhenTrue ? step : skip),
+          ("else", filter.KeepWhenTrue ? skip : step)));
+      }
+    } finally {
+      sequenceCursor = null;
+    }
     var finish = Ast.Remote(":erlang", "list_to_tuple",
       [Ast.Remote(":lists", "reverse", [accumulator])]);
-    AstTerm step = Ast.Call(name, next);
-    if (filter != null) {
-      var skipped = (AstTerm[])next.Clone();
-      skipped[^1] = accumulator;
-      var skip = Ast.Call(name, skipped);
-      // Do not negate the predicate: exchanging branches preserves the ordinary
-      // conditional's behavior even for foreign callback return values.
-      step = Ast.Call("if", predicate!, Ast.Keyword(
-        ("do", filter.KeepWhenTrue ? step : skip),
-        ("else", filter.KeepWhenTrue ? skip : step)));
-    }
     var body = Ast.Call("if", Ast.Call("===", index, size),
       Ast.Keyword(("do", finish), ("else", step)));
-    var kernel = Ast.Call("defp", Ast.Call(name, parameters), Ast.Keyword(("do", body)));
+    var kernel = Ast.Call("defp", Ast.Call(name, parameters),
+      Ast.Keyword(("do", Ast.Block([Use(parameters), body]))));
     return (Ast.Call(name, initial), kernel);
   }
 

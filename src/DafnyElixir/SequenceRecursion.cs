@@ -3,7 +3,8 @@ using Microsoft.Dafny;
 
 namespace DafnyElixir;
 
-internal sealed record SequenceRecursionPlan(IVariable Sequence, Expression Element);
+internal sealed record SequenceRecursionPlan(
+  IVariable Sequence, Expression Element, FunctionCallExpr RecursiveCall);
 
 internal sealed record ScalarSequenceRecursionPlan(IVariable Sequence, int BaseLength);
 
@@ -43,25 +44,9 @@ internal static class SequenceRecursion {
       return null;
     }
     var sequence = identifier.Var;
-    for (var index = 0; index < function.Ins.Count; index++) {
-      var parameter = function.Ins[index];
-      if (parameter.IsGhost) {
-        continue;
-      }
-      var argument = Resolve(recursive.Args[index]);
-      if (ReferenceEquals(parameter, sequence)) {
-        if (argument is not SeqSelectExpr { SelectOne: false } tail ||
-            !IsVariable(tail.Seq, sequence) || !IsInteger(tail.E0, 1) ||
-            (tail.E1 != null && !IsLength(tail.E1, sequence))) {
-          return null;
-        }
-      } else if (!IsVariable(argument, parameter)) {
-        // Dropping/reordering a changed argument could also drop opaque effects.
-        return null;
-      }
-    }
-    return CursorOnly(head.Elements[0], sequence)
-      ? new SequenceRecursionPlan(sequence, head.Elements[0])
+    return UnitTail(recursive, function, sequence) != null &&
+           CursorOnly(head.Elements[0], sequence)
+      ? new SequenceRecursionPlan(sequence, head.Elements[0], recursive)
       : null;
   }
 
@@ -140,6 +125,44 @@ internal static class SequenceRecursion {
       }
     }
     return true;
+  }
+
+  internal static FunctionCallExpr? UnitTail(Expression expression, Function function, IVariable sequence) {
+    if (Resolve(expression) is not FunctionCallExpr call || call.IsByMethodCall ||
+        !ReferenceEquals(call.Function, function) || call.Args.Count != function.Ins.Count) {
+      return null;
+    }
+    for (var index = 0; index < function.Ins.Count; index++) {
+      var parameter = function.Ins[index];
+      if (parameter.IsGhost) {
+        continue;
+      }
+      var argument = Resolve(call.Args[index]);
+      if (ReferenceEquals(parameter, sequence)) {
+        if (argument is not SeqSelectExpr { SelectOne: false } tail ||
+            !IsVariable(tail.Seq, sequence) || !IsInteger(tail.E0, 1) ||
+            (tail.E1 != null && !IsLength(tail.E1, sequence))) {
+          return null;
+        }
+      } else if (!CursorOnly(argument, sequence) || !NoSelfReference(argument, function)) {
+        // State may advance, but neither a suffix nor an unexamined self call
+        // can escape through an updated argument (including inside a closure).
+        return null;
+      }
+    }
+    return call;
+  }
+
+  internal static bool NoSelfReference(Expression expression, Function function) {
+    expression = Resolve(expression);
+    if (expression is FunctionCallExpr call && ReferenceEquals(call.Function, function) ||
+        expression is MemberSelectExpr select && ReferenceEquals(select.Member, function)) {
+      return false;
+    }
+    if (expression is StmtExpr { S.IsGhost: true } proof) {
+      return NoSelfReference(proof.E, function);
+    }
+    return expression.SubExpressions.All(child => NoSelfReference(child, function));
   }
 
   internal static bool IsHead(Expression expression, IVariable sequence) =>
