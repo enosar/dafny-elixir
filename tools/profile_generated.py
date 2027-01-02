@@ -75,20 +75,88 @@ def corpus():
     return result
 
 
+def call_heavy_lane(value, bias, position, lane):
+    """Closed-form lane oracle, independent of the source's staged factories."""
+    if lane == 0:
+        return (8 * value + 2 * bias - 4 * position - 6 if position % 2 == 0
+                else -8 * value - bias + 5 * position + 6)
+    if lane == 1:
+        settled = -8 * value - 11 * position + 8
+        if position % 3 != 0:
+            settled = -settled
+        return settled + bias if position % 2 == 0 else position - settled
+    if lane == 2:
+        return (8 * value + 4 * bias - position - 12 if position % 2 == 0
+                else -8 * value - 5 * bias + 2 * position + 12)
+    settled = 14 * bias - 8 * value - 8 * position
+    if position % 3 != 0:
+        settled = -settled
+    return settled + bias if position % 2 == 0 else -position - settled
+
+
+def call_heavy_expected(values, seed, start):
+    """Integer/domain model: route signs/codes, two passes, complete summaries."""
+    def route(value, position, bias, lane):
+        prepared = value * (1 if lane % 2 == 0 else -1) + lane
+        return call_heavy_lane(prepared, bias, position, lane) + bias - lane
+
+    first = [route(value, start + index, seed + (start + index) % 7 - 3,
+                   (start + index) % 4) for index, value in enumerate(values)]
+    second = [route(value, start + index, seed + (start + index) % 7 - 6,
+                    (start + index + 1) % 4) for index, value in enumerate(first)]
+    return [first, second, [len(values), sum(first), sum(second),
+                           sum(value if index % 2 == 0 else -value
+                               for index, value in enumerate(second))]]
+
+
+def call_heavy_corpus():
+    def case(key, values, seed, start, formula):
+        return {"key": key, "input": {"values": values, "seed": seed, "start": start},
+                "input_formula": formula, "expected": call_heavy_expected(values, seed, start)}
+
+    cases = [
+        case(f"staged_{size}",
+             [((index * 37 + size * 11) % 2003) - 1001 + (index % 5) * 13
+              for index in range(size)], seed, start,
+             "value[i] = ((37*i + 11*size) mod 2003) - 1001 + 13*(i mod 5)")
+        for size, seed, start in [(128, -11, -9), (512, 17, 6), (2048, -23, -13)]
+    ]
+    huge = 10**80
+    untimed = [
+        case("empty", [], huge, -huge, "empty input; arbitrary-precision seed/start"),
+        case("signed", [0, -1, 1, -31, 37, -99, 101], -17, -5,
+             "explicit signed values and negative starting position"),
+        case("bignum", [-huge, huge + 3, 0, -1, 2**130, -(2**127)], huge + 7,
+             -(10**20) + 7, "signed 80-digit values, seed and negative 21-digit position"),
+    ]
+    return {"cases": cases, "untimed_cases": untimed,
+            "source_root": "examples/optimization/call_heavy/Main.dfy",
+            "target": "DafnyElixir.M_CallHeavy.df_Run/3",
+            "abi": "Run(tuple_of_integers, integer_seed, integer_start) -> {first_tuple, second_tuple, summary_tuple}",
+            "oracle": "independent Python arbitrary-precision integer model; closed-form lane equations, not generated code or factory helpers",
+            "passes": 2, "stages_per_lane": 12,
+            "stages": ["Normalize", "Center", "Reweight", "Compensate", "Reverse",
+                       "Position", "Blend", "Balance", "Fold", "Sandwich", "Compose", "Settle"],
+            "routing": "position=start+i; first lane=position mod 4; second lane=(position+1) mod 4; lane codes North/East/South/West=0/1/2/3",
+            "bias": "first=seed+(position mod 7)-3; second=seed+(position mod 7)-6",
+            "summary": ["input length", "sum of first pass", "sum of second pass",
+                        "alternating sum of second pass, starting positive"]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", type=Path, default=ROOT)
     parser.add_argument("--label", default="candidate")
     parser.add_argument("--mode", choices=("profile", "measure", "both"), default="both")
     parser.add_argument("--workloads", nargs="+", default=["all"],
-                        help="Project names and/or eligibility; comma-separated names also accepted")
+                        help="Project names, eligibility, or call_heavy; all retains the original PR13 workloads")
     args = parser.parse_args()
     names = [name for arg in args.workloads for name in arg.split(",")]
     if "all" in names:
         if names != ["all"]:
             parser.error("all must be used alone")
         names = list(PROJECTS) + ["eligibility"]
-    unknown = set(names) - set(PROJECTS) - {"eligibility"}
+    unknown = set(names) - set(PROJECTS) - {"eligibility", "call_heavy"}
     if unknown:
         parser.error("unknown workloads: " + ", ".join(sorted(unknown)))
     names = list(dict.fromkeys(names))
@@ -97,6 +165,8 @@ def main():
     if not elixir or not elixirc:
         raise ToolError("Run inside the pinned development shell (elixir/elixirc missing).")
     data = corpus()
+    if "call_heavy" in names:
+        data["call_heavy"] = call_heavy_corpus()
     canonical = json.dumps(data, sort_keys=True, separators=(",", ":"))
     report = {"schema_version": 1, "label": args.label, "repository": str(repository),
               "harness_repository": str(ROOT), "corpus_sha256": hashlib.sha256(canonical.encode()).hexdigest(),
@@ -112,6 +182,11 @@ def main():
         generated, payload, beams = scratch / "generated.ex", scratch / "corpus.json", scratch / "beams"
         beams.mkdir()
         sources = [repository / "examples/paired" / name / "dafny/model/Main.dfy" for name in PROJECTS]
+        if "call_heavy" in names:
+            sources.append(ROOT / "examples/optimization/call_heavy/Main.dfy")
+            report["compiled_sources"] = list(map(str, sources))
+            report["call_heavy"] = data["call_heavy"]
+            report["method"]["operation"] += "; call_heavy calls generated Run/3 for both full retained passes and the summary, without host conversion in the loop"
         print(run([sys.executable, str(repository / "tools/compile.py"), *map(str, sources), "--output", str(generated)], cwd=repository), end="", file=sys.stderr)
         print(run([elixirc, "--warnings-as-errors", "-o", str(beams), str(generated)], cwd=repository), end="", file=sys.stderr)
         raw = generated.read_bytes()
