@@ -125,12 +125,6 @@ def negative_checks(scratch: Path, previous: Path):
   { if |xs| == 0 then [] else [xs[0]] + Map(xs[1..]) }
 }
 """, r"postcondition.*proved|verification.*error"),
-        ("unsupported_map_head", """module UnsupportedMapHead {
-  function Map(xs: seq<int>): seq<set<int>>
-    decreases |xs|
-  { if |xs| == 0 then [] else [{xs[0]}] + Map(xs[1..]) }
-}
-""", r"Elixir backend: unsupported runtime type.*set"),
     ]
     prior = previous.read_bytes()
     for name, text, diagnostic in cases:

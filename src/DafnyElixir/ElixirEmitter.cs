@@ -5,7 +5,7 @@ using DafnyType = Microsoft.Dafny.Type;
 
 namespace DafnyElixir;
 
-internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = false) {
+internal sealed partial class ElixirEmitter(DafnyProgram program, bool allowExterns = false) {
   private readonly HashSet<Function> functions = new(ReferenceEqualityComparer.Instance);
   private readonly HashSet<IndDatatypeDecl> datatypes = new(ReferenceEqualityComparer.Instance);
   private readonly Dictionary<IVariable, string> variables = new(ReferenceEqualityComparer.Instance);
@@ -176,6 +176,9 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
 
   private static AstTerm ConstructorTag(DatatypeCtor constructor) {
     var datatype = constructor.EnclosingDatatype!;
+    if (datatype is IndDatatypeDecl inductive && IsTupleDatatype(inductive)) {
+      return Ast.Atom("$dafny.tuple");
+    }
     var path = ModulePath(datatype.EnclosingModuleDefinition);
     var prefix = path.Count == 0 ? "$default" : string.Join(".", path.Select(m => m.Name));
     return Ast.Atom(prefix + "." + datatype.Name + "." + constructor.Name);
@@ -190,9 +193,12 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
     "abstemious", "resource_limit", "error", "success"
   };
 
-  private static void CheckAttributes(INode node, Attributes? attributes, bool allowFunctionExtern = false) {
+  private static void CheckAttributes(INode node, Attributes? attributes,
+    bool allowFunctionExtern = false, bool allowNativeType = false) {
     for (var attribute = attributes; attribute != null; attribute = attribute.Prev) {
-      if (!ErasableAttributes.Contains(attribute.Name) && !(allowFunctionExtern && attribute.Name == "extern")) {
+      if (!ErasableAttributes.Contains(attribute.Name) &&
+          !(allowFunctionExtern && attribute.Name == "extern") &&
+          !(allowNativeType && attribute.Name == "nativeType")) {
         throw Fail(node, $"attribute {{:{attribute.Name}}}");
       }
     }
@@ -206,6 +212,9 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
   }
 
   private void ValidateDeclaration(TopLevelDecl declaration) {
+    if (TryValueDeclaration(declaration)) {
+      return;
+    }
     switch (declaration) {
       case DefaultClassDecl defaultClass:
         CheckAttributes(defaultClass, defaultClass.Attributes);
@@ -299,6 +308,7 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
   }
 
   private void CheckType(DafnyType type, INode node) {
+    type = RepresentationType(type);
     // Dafny's -> and --> are built-in subset types of ArrowType, not ArrowType instances themselves.
     if (type.AsArrowType is { } arrow) {
       foreach (var argument in arrow.Args) {
@@ -307,7 +317,9 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
       CheckType(arrow.Result, node);
       return;
     }
-    type = type.Normalize();
+    if (CheckTupleType(type, node) || CheckCollectionType(type, node) || CheckScalarType(type, node)) {
+      return;
+    }
     if (type is BoolType or IntType) {
       return;
     }
@@ -366,7 +378,11 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
     if (expression is ConcreteSyntaxExpression concrete) {
       return Expr(concrete.ResolvedExpression ?? throw Fail(concrete, "unresolved concrete expression"));
     }
-    if (expression is not LetExpr) {
+    // Tuple member metadata includes erased ghost type arguments. The resolved
+    // result and runtime receiver are checked independently, without reifying those.
+    var erasedTupleMember = expression is MemberSelectExpr member &&
+      RepresentationType(member.Obj.Type) is UserDefinedType { ResolvedClass: TupleTypeDecl };
+    if (expression is not LetExpr && !erasedTupleMember) {
       foreach (var type in expression.ComponentTypes) {
         CheckType(type, expression);
       }
@@ -378,6 +394,10 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
       if (SequenceRecursion.IsLength(expression, cursor.Sequence)) {
         return Ast.Call("-", cursor.Size, cursor.Index);
       }
+    }
+    if ((TryBoundedExpr(expression) ?? TryCollectionExpr(expression) ??
+         TryScalarExpr(expression) ?? TrySequenceExpr(expression)) is { } extended) {
+      return extended;
     }
     switch (expression) {
       case LiteralExpr { Value: bool value }:
@@ -466,6 +486,10 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
   private AstTerm Binary(BinaryExpr binary) {
     var left = Expr(binary.E0);
     var right = Expr(binary.E1);
+    if ((TryCollectionBinary(binary, left, right) ?? TryScalarBinary(binary, left, right) ??
+         TrySequenceBinary(binary, left, right)) is { } extended) {
+      return extended;
+    }
     var op = binary.ResolvedOp switch {
       BinaryExpr.ResolvedOpcode.Iff or BinaryExpr.ResolvedOpcode.EqCommon or BinaryExpr.ResolvedOpcode.SeqEq => "===",
       BinaryExpr.ResolvedOpcode.NeqCommon or BinaryExpr.ResolvedOpcode.SeqNeq => "!==",
@@ -488,8 +512,6 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
       BinaryExpr.ResolvedOpcode.Div => Call("int_div", left, right),
       BinaryExpr.ResolvedOpcode.Mod => Call("int_mod", left, right),
       BinaryExpr.ResolvedOpcode.Concat => Call("seq_concat", left, right),
-      BinaryExpr.ResolvedOpcode.InSeq => Call("seq_contains", right, left),
-      BinaryExpr.ResolvedOpcode.NotInSeq => Ast.Call("not", Call("seq_contains", right, left)),
       _ => throw Fail(binary, "binary operator " + binary.ResolvedOp)
     };
   }
@@ -497,6 +519,9 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
   private AstTerm Member(MemberSelectExpr select) {
     if (select.Member.IsGhost) {
       throw Fail(select, "ghost member in runtime expression");
+    }
+    if ((TryCollectionMember(select) ?? TryScalarMember(select)) is { } extended) {
+      return extended;
     }
     if (select.Member is Function function) {
       if (!functions.Contains(function) || function.Ins.Any(p => p.IsGhost) || select.AtLabel != null) {

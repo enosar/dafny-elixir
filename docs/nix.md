@@ -53,6 +53,13 @@ The flake and lock remain authoritative; this table records their selection,
 not a second installer script. Do not override them with local tool paths when
 reporting reproducibility.
 
+The legacy UTF-16 oracle verifies/translates with the official C# backend and
+embeds its runtime source. A package-free `net8.0` harness compiles that source
+unchanged against the pinned SDK's framework assemblies; a scratch `NuGet.Config`
+clears all package feeds. Dafny's generated project requests old NuGet BCL
+packages and is not used, so this reference check needs neither network access
+nor a pre-populated package cache.
+
 Run the real suite against your working tree without entering an interactive
 shell:
 
@@ -72,12 +79,14 @@ map/filter behavior and reductions-scaling checks, scalar suffix-cursor
 regressions (`tests/check_scalar_traversal.py`), the checked
 [tuple-slicing gate](development.md#checked-tuple-slicing), the
 [call/chain/pattern semantics gate](development.md#calls-chains-cases-and-pattern-matching)
-(`tests/check_call_patterns.py`) and all twenty
-[paired Mix projects](../examples/paired/README.md). The targeted gates can
-also run as `nix develop --command python3 tests/check_filters.py` or
-`nix develop --command python3 tests/check_call_patterns.py`. The call/pattern
-gate checks exact values and callback/error behavior, never timer thresholds or
-BEAM instruction layout. They use the same toolchain as
+(`tests/check_call_patterns.py`), the value-type/collection/scalar/bounded/sequence
+gates (`tests/check_value_*.py`) and all twenty
+[paired Mix projects](../examples/paired/README.md). Targeted gates also run as
+`nix develop --command python3 tests/check_value_collections.py` or
+`nix develop --command python3 tests/check_value_scalars.py`. Values compare with
+the official Python backend and independent expectations; legacy UTF-16 uses the
+official C# backend. Native behavior covers errors, callbacks and captures, never
+source layout or timer thresholds. All gates use the same toolchain as
 `devShells.x86_64-linux.default`. The build runs in a
 writable clean source copy with temporary home, .NET CLI and NuGet cache
 locations. Local `bin`, `obj`, `generated`, `__pycache__`, `.tools` and `.git`

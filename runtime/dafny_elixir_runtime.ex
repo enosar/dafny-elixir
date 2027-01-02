@@ -81,4 +81,32 @@ defmodule DafnyElixir.Runtime do
 
   defp contains_at(xs, value, index, size),
     do: elem(xs, index) === value or contains_at(xs, value, index + 1, size)
+
+  def seq_create(size, initializer) when is_integer(size) and size >= 0,
+    do: create_at(0, size, initializer, [])
+
+  def seq_create(_, _),
+    do: raise(ArgumentError, "Dafny sequence construction requires a nonnegative integer length")
+
+  defp create_at(size, size, _initializer, values),
+    do: values |> :lists.reverse() |> List.to_tuple()
+
+  defp create_at(index, size, initializer, values),
+    do: create_at(index + 1, size, initializer, [initializer.(index) | values])
+
+  def seq_prefix(left, right, proper)
+      when is_tuple(left) and is_tuple(right) and is_boolean(proper) do
+    left_size = tuple_size(left)
+    right_size = tuple_size(right)
+    (left_size < right_size or (not proper and left_size == right_size)) and
+      prefix_at(left, right, 0, left_size)
+  end
+
+  def seq_prefix(_, _, _),
+    do: raise(ArgumentError, "Dafny prefix comparison requires sequences and a boolean mode")
+
+  defp prefix_at(_left, _right, size, size), do: true
+
+  defp prefix_at(left, right, index, size),
+    do: elem(left, index) === elem(right, index) and prefix_at(left, right, index + 1, size)
 end

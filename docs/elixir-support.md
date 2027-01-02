@@ -5,10 +5,10 @@ what can be used in a native Elixir host, and what is likely to be added. They a
 not interchangeable. Elixir itself supports much more than this compiler does.
 
 **Verified profile:** pure decision logic generated through structural quoted AST,
-multi-file source units, higher-order functions and explicit native interoperability.
-The locked Nix gate exercises this profile. It is not full Dafny compatibility,
-and an AST representation is not evidence that every native feature is a Dafny
-source feature.
+multi-file source units, higher-order functions, immutable collections, scalar
+value types and explicit native interoperability. The locked Nix gate exercises
+this profile. Heap/state and lazy/suspended source features remain unsupported;
+an AST representation is not evidence of full Dafny compatibility.
 
 ## Reading the tables
 
@@ -32,13 +32,13 @@ forms express the same computation, and some have no Dafny counterpart at all.
 | --- | --- | --- | --- |
 | Arbitrary-precision integers and booleans | Generated | Keep | These directly match Dafny integer/boolean values without narrowing or truthiness changes. |
 | Atoms | Generated constructor tags | Keep compile-time tags; no arbitrary runtime atom creation | Source declarations provide a finite set of names. Turning external strings into atoms would introduce an unrelated VM-lifetime resource risk. |
-| Floats | Native AST literal exercised; no Dafny `real` lowering | Exact rationals likely later; no real-to-float substitution | Dafny real arithmetic is exact. Floating-point rounding would change its meaning; native float adapters remain trusted. |
-| UTF-8 binaries, strings, charlists and Unicode characters | Binary/Unicode AST literals exercised; no Dafny string lowering | Character/string support likely later | Byte indexes, Unicode scalar indexes and Dafny character sequences differ. Charlist/heredoc-specific behavior is not claimed from the binary probes. |
+| Floats | Native float AST exercised; Dafny `real` emits exact canonical rational tuples | Keep the distinction | Rounding is not a faithful replacement for real arithmetic. Rational normalization also makes mathematical equality valid inside nested maps/sets. |
+| UTF-8 binaries, strings, charlists and Unicode characters | Native binary AST exercised; Dafny characters/strings generated in Unicode-scalar or legacy UTF-16 mode | Keep explicit binary adapters | Dafny strings are character-sequence tuples, not UTF-8 bytes or Elixir graphemes. Combining characters are not normalized; charlists/heredocs remain native conventions. |
 | Elixir lists and cons patterns | Native list AST exercised; Dafny sequences use tuples | Keep explicit native adapters; no silent representation change | Existing generated indexing/equality rely on the tuple ABI. List conversion belongs at a declared boundary; cons patterns are not a new Dafny source feature. |
-| Tuples | Generated sequence/datatype values and native tuple AST exercised | Keep; source tuple types likely later | A Dafny tuple type is separate from the runtime's tuple representation. Raw AST tuples and generated tuple values are distinct constructions. |
-| Maps, keyword lists and map patterns | Native map/keyword AST exercised; no Dafny maps | Dafny maps likely later | Mathematical map equality, keys, updates and iteration need checked semantics. Native keyword lists are API conventions, not Dafny maps. |
+| Tuples | Generated sequences, tagged datatypes and distinctly tagged source tuples, including unit/ghost fields | Keep explicit identities | `$dafny.tuple` tags distinguish source tuples from sequence values; ghost components erase without reifying proof-only types. |
+| Maps, keyword lists and map patterns | Dafny maps generate native maps; sets generate `MapSet`; multisets use tagged positive count maps | Keep checked mathematical collection operations | Map equality/update/merge, set algebra and multiset counts are explicit. `Items` uses tagged source pairs. Keyword lists retain separate native order/duplicate-key semantics. |
 | Structs and struct patterns | Native AST exercised; not generated as Dafny data | Generated structs not currently planned | Tagged tuples already preserve constructor identity. Replacing them would change the ABI without a source guarantee; native wrappers can use structs. |
-| Bitstrings, binary matching and segment modifiers | Sized native bitstring matching exercised | Packing APIs remain interop; bitvectors likely later | Layout, endianness and protocol matching are not implied by an integer/sequence. Dafny bitvector arithmetic is a separate source feature. |
+| Bitstrings, binary matching and segment modifiers | Native bitstring AST exercised; Dafny bitvectors generate width-limited integer operations, shifts and rotates | Keep packing APIs in interop | Bitvector arithmetic does not imply binary protocol layout, byte order or segment matching. Raw rotation-method values have a pinned upstream verifier limitation. |
 | Sigils, regexes, interpolation and heredocs | Native forms are representable; no dedicated probes/lowering | Dedicated Dafny syntax not planned | These are native syntax/macros with no direct Dafny counterpart. Their general AST shape is not a claim about every sigil or external implementation. |
 
 ## Modules and functions
@@ -66,7 +66,7 @@ forms express the same computation, and some have no Dafny counterpart at all.
 | `if`, `case` and short-circuit boolean operations | Generated | Keep | Branch selection and lazy evaluation preserve well-formedness checks such as avoiding division by zero. Dafny booleans do not use Elixir's general truthiness rules. |
 | `unless`, `cond` and `with` | `cond`/`with` AST exercised; `unless` representable | Dedicated lowering only when useful | Existing conditionals/matches express supported Dafny computations. Native spellings do not add source semantics. |
 | Match assignment, rebinding and lexical scopes | Generated bindings and native hygiene probes exercised | Keep binding identities | Elixir rebinding is not a mutable Dafny store; same-spelled variables must not capture one another. |
-| Comprehensions, generators, filters and `reduce` | Native `for` exercised; conservative recursive singleton/skip filters and filter-maps use indexed tuple helpers; no Dafny comprehension lowering | Finite Dafny comprehensions likely later | Structural filters preserve predicate/head order and tuple ABI; no general reduce/filter fusion or native `Enum.filter` substitution is claimed. |
+| Comprehensions, generators, filters and `reduce` | Bounded Dafny set/map comprehensions and finite quantifiers generated; structural sequence map/filter helpers retained | Keep executable domain and evaluation semantics | Declared finite pools, dependent bounds, short-circuit predicates and captured bindings are preserved. This is not arbitrary unbounded enumeration or general `Enum` fusion. |
 | `Enum` and `Stream` | Native project stress hosts exercise chunked lazy traversal and exactly-once consumption; Dafny sequences remain tuples | Keep conversions explicit | Enumerable traversal and laziness are native host behavior, not a silent replacement for generated sequence semantics. |
 | Exceptions, `raise`, `try`, `rescue`, `catch` and `after` | Native AST and propagated FFI exception exercised | No Dafny exception lowering promised | Boundary failures and cleanup have observable behavior; an error must not become an invented success value. |
 | `throw` and `exit` | Throw/catch exercised; exit remains native-only | Interop only unless a source lowering needs it | Control signals and process termination differ from ordinary source return values. |

@@ -2,9 +2,9 @@
 
 **This is not a full Dafny backend.** The long-term goal is broader compatibility,
 but a feature is supported only when generated native behavior has been checked.
-The current staged release covers structural quoted AST, multi-file modules,
-higher-order functions and explicit native interoperability. Other families
-remain separate work, not successful placeholder implementations.
+The value profile covers structural quoted AST, multi-file pure libraries,
+higher-order functions, immutable collections and scalar value types. Heap/state
+and lazy/suspended computation remain explicitly outside the current scope.
 
 The current baseline is Dafny **4.11.0**, source revision
 `fcb2042d6d043a2634f0854338c08feeaaaf4ae2`. The source language and Elixir's target
@@ -17,8 +17,8 @@ syntax are separate axes; see the [Elixir feature rationale](elixir-support.md).
 | `int`, `nat`, `bool` | Supported | Preserve arbitrary-precision and strict boolean semantics. |
 | Pure functions and predicates | Supported | This is the first verified decision-logic target. |
 | Generic pure functions and datatypes | Supported in the tested value subset | Preserve equality, default-value and parameter constraints; not every possible type argument is supported. |
-| Inductive constructors, discriminators, destructors and matching | Supported | Tagged tuples preserve constructor identity and compiled fields. |
-| Sequences: display, length, index, slice, concat, update, membership | Supported | Tuple ABI and explicit bounds retained. [Structural map recursion](development.md#indexed-sequence-recursion-lowering) uses indexed private kernels; other forms keep their existing lowering. |
+| Inductive constructors, discriminators, destructors and matching | Supported for the compiled value subset | Tagged tuples preserve constructor identity and compiled fields. Ghost constructors, inheritance and runtime datatype members beyond fields remain unsupported. |
+| Sequences: displays, construction, length, index, slices/partitions, concat, update, membership and prefixes | Supported | Tuple ABI and checked bounds retained. Construction evaluates its initializer once and invokes it in increasing index order; membership preserves operand order. Other recursion retains its ordinary lowering. |
 | Conditionals, arithmetic, comparisons, exact `let`, record updates | Supported | Guard order, evaluation laziness and state projection are covered by native cases. |
 | Ghost proofs, arguments and fields | Verified and erased | Ghost values must never be read as runtime data. |
 | Modules and qualified calls within one source | Supported | Uses resolved declarations, not textual name matching. |
@@ -27,24 +27,50 @@ syntax are separate axes; see the [Elixir feature rationale](elixir-support.md).
 | Punctuation-bearing identifiers | Supported without lossy renaming | Atom-safe AST and quoted definition heads preserve distinct public names in published Elixir. |
 | Pure native extern functions/macros | Explicit opt-in only | Native function/macro/Erlang bindings and callbacks are tested, but their implementations and contracts remain trusted. |
 | Independently compiled Dafny libraries and translation records | Unsupported | Later linking needs stable ABI/version/contracts and ownership of dependencies; accepting unchecked signatures would be unsafe. |
-| Characters and strings | Unsupported | Likely later, after specifying Unicode scalars and sequence/binary conversion. |
-| Reals | Unsupported | Likely later as exact rationals; floats are not a faithful substitute. |
-| Sets, maps and multisets | Unsupported | Likely later with mathematical collection equality, cardinality, update and iteration semantics. |
-| Tuple types | Unsupported | Likely later with a distinct source representation; existing runtime tuples do not imply this support. |
-| Newtypes, subsets, witnesses and native representations | Unsupported except built-in `nat` | Later work must preserve constraints, conversions, default witnesses and bit-width behavior. |
-| Bitvectors, shifts and rotates | Unsupported | Likely later with modular arithmetic and width-specific boundary tests. |
-| Heap, object identity, fields and mutable arrays | Unsupported | Requires an explicit runtime/state, ownership and lifetime model, not immutable-value substitution. |
-| Methods, out parameters, constructors and by-method functions | Unsupported | Must preserve effects, return conventions and the executable method body. |
-| Loops, early return, break, tail-call lowering and simultaneous assignment | Unsupported | Requires a control-flow/state model. Updating values during a logically parallel assignment can change behavior. |
-| Traits, inheritance, overrides, casts and type tests | Unsupported | Requires faithful dispatch/type identity; native protocols are not an automatic replacement. |
-| Co-datatypes and lazy/co-recursive values | Unsupported | Evaluation timing, forcing and memoization need separate semantics and tests. |
-| Iterators and yields | Unsupported | A suspended computation needs a real state/lifetime model, not an ordinary list pretending to be lazy. |
-| Finite quantifiers/comprehensions and bounded choice | Unsupported | Likely later using validated bounds; no unbounded enumeration disguised as a finite search. |
+| Characters and strings | Supported in Unicode-scalar and legacy UTF-16 modes | Characters are integers in the selected character domain; strings retain `seq<char>` semantics, not UTF-8 byte or Elixir grapheme indexing. |
+| Reals | Supported as exact canonical rationals | No float substitution. Arithmetic, comparisons, `.Floor`, exact decimal literals and integral numeric conversions retain precision. |
+| Finite sets, maps and multisets | Supported | Includes displays, mathematical equality/relations, cardinality, membership, updates, set algebra, multiset counts/conversions and map `Keys`/`Values`/tagged `Items`, merge and key removal. Map values need not support equality for basic operations. |
+| `iset` and `imap` | Supported for executable finite-representable forms | Displays, bounded comprehensions and executable operations use finite runtime collections, as in the official compiled profile. General infinite mathematical enumeration is not invented; ghost uses still verify and erase. |
+| Tuple types | Supported, including unit and ghost components | A distinct `$dafny.tuple` tag separates source tuples from sequence tuples. Constructor patterns, destructors, nested aliases and updates preserve ghost erasure. |
+| Aliases, custom subsets, newtypes, witnesses and native representations | Supported for value types | Constraints and witnesses remain verified; aliases and representations erase without losing arrow semantics. All eleven integer native choices use exact BEAM integers. Runtime default initialization for method locals/arrays remains excluded with heap support. |
+| Bitvectors, shifts and rotates | Supported, including zero and wide widths | Modular arithmetic, bitwise operators, comparisons and checked conversions/counts use arbitrary integers. Raw built-in rotation function values have a pinned upstream verifier limitation; see below. |
+| Heap, object identity, fields and mutable arrays | Unsupported; deferred by scope | Requires an explicit state/identity, ownership and lifetime model. Immutable copying is not a substitute for aliased mutation. |
+| Methods, out parameters, constructors and by-method functions | Unsupported; deferred by scope | Must preserve effects, return conventions and the executable method body. |
+| Loops, early return, break and simultaneous assignment | Unsupported; deferred by scope | Requires a control-flow/state model. Updating values during a logically parallel assignment can change behavior. |
+| Traits, inheritance, overrides, reference casts and runtime type tests | Unsupported; deferred by scope | Requires faithful dispatch/type identity; numeric value conversions do not supply this. |
+| Co-datatypes and lazy/co-recursive values | Unsupported; deferred by scope | Evaluation timing, forcing and memoization need separate semantics; infinite streams are not truncated into lists. |
+| Iterators and yields | Unsupported; deferred by scope | A suspended computation needs a state/lifetime model. The strict determinism profile also rejects iterator initialization. |
+| Finite quantifiers and bounded set/map comprehensions | Supported for executable resolved bounds | Integer, boolean, character, collection, finite enum, singleton and powerset domains preserve scope, filters, short-circuiting and captures. Nondeterministic choice and general unbounded enumeration remain outside this profile. |
 | Noncomputable/unbounded mathematical terms | No general executable support promised | Full backend compatibility means compilable programs, not evaluating every logical Dafny term. Ghost reasoning and executable computation differ. |
-| Ordinals | Unsupported | Needs explicit compatibility semantics and upstream comparison; not silently interchangeable with integers. |
+| Ordinals | Supported for the official compilable runtime domain | Runtime values are natural ordinals, including zero as a limit; fields, arithmetic and conversions follow that representation. This does not construct mathematical omega. |
 | Main, printing and halting | Unsupported | A later executable-program profile needs entrypoint, output and failure conventions. Current output is a library. |
 | Axioms, `assume`, verification bypasses and bodyless proof escapes | Rejected by verification policy | Not a missing emitter case. Opting into native contracts must not enable arbitrary proof bypasses. |
 | Synthesis, runtime coverage and standard-library action externs | Unsupported | Optional compiler/tooling features need their own contracts; source-feature parity must not be claimed from their absence. |
+
+## Value-profile evidence and upstream limitations
+
+The canonical gate includes `check_value_types.py`, `check_value_scalars.py`,
+`check_value_collections.py`, `check_value_bounds.py` and
+`check_value_sequences.py`. They compile verified source, compare complete results
+with independent expectations and official backends, exercise native ABI/effects/
+errors/captures, and check failed proofs and atomic publication. The source examples
+live under `examples/values/`. This is finite conformance evidence, not a compiler
+correctness proof or a claim about unsupported heap/lazy programs.
+
+Two Dafny 4.11 limitations are explicit:
+
+- A raw built-in rotation method value, for example
+  `function R(v: bv8): nat --> bv8 { v.RotateLeft }`, crashes the upstream
+  auditor/verifier in `BoogieGenerator.TypeToTy` / `FunctionHandle` before our
+  backend runs. Direct rotations and explicit callable lambdas are checked;
+  verification is not disabled to accept the crashing form.
+- The official Python backend does not preserve an astral literal as two code
+  units in legacy UTF-16 mode. Legacy-mode differential checks therefore use
+  the official C# backend; ordinary Unicode-scalar checks use Python.
+
+Both Unicode modes preserve code-point/code-unit identity, not NFC normalization
+or grapheme equivalence. Collection equality relies on canonical representations;
+native callers must construct rationals with `DafnyElixir.Runtime.Values.real/2`.
 
 ## Why not just consume Dafny's shared AST?
 
@@ -78,6 +104,13 @@ sources also require `--verify-included-files`. The explicit native profile perm
 only external-function/precondition/postcondition/bodyless-function contract
 categories for declared non-ghost extern functions. `verify false`, axioms and
 arbitrary assumed proofs remain errors even on the same declaration.
+
+The assumption audit runs inside the Elixir backend on the same target-resolved
+program that is verified and emitted. A separate `dafny audit` invocation defaults
+to C# native-type capabilities and cannot validate Elixir-only `number`/128-bit
+native selections. Removing that mismatched preflight does not authorize trust
+escapes: the complete-tree audit, successful verification, strict diagnostics and
+atomic publication remain mandatory.
 
 ## Completeness gates
 
