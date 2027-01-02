@@ -24,7 +24,7 @@ public sealed class ElixirPluginConfiguration : PluginConfiguration {
 
 public sealed class ElixirBackend(DafnyOptions options, bool allowExterns = false) : IExecutableBackend(options) {
   public override IReadOnlySet<string> SupportedExtensions { get; } = new HashSet<string> { ".ex" };
-  public override IReadOnlySet<string> SupportedNativeTypes { get; } = new HashSet<string>();
+  public override IReadOnlySet<string> SupportedNativeTypes => ElixirEmitter.ValueNativeTypes;
   public override string TargetName => "Elixir (experimental functional backend)";
   public override bool IsStable => false;
   public override string TargetExtension => "ex";
@@ -37,12 +37,13 @@ public sealed class ElixirBackend(DafnyOptions options, bool allowExterns = fals
   private void Error(IOrigin origin, string message) =>
     Reporter!.Error(MessageSource.Compiler, origin, "Elixir backend: unsupported " + message);
 
-  private static readonly Lazy<string> RuntimeSource = new(() => {
-    using var stream = typeof(ElixirBackend).Assembly.GetManifestResourceStream("DafnyElixir.Runtime.ex")
-      ?? throw new IOException("Embedded Elixir runtime is missing.");
-    using var reader = new StreamReader(stream);
-    return reader.ReadToEnd();
-  });
+  private static readonly Lazy<string> RuntimeSource = new(() => string.Join("\n\n",
+    new[] { "Runtime", "Values", "Collections", "Enumeration" }.Select(name => {
+      using var stream = typeof(ElixirBackend).Assembly.GetManifestResourceStream($"DafnyElixir.{name}.ex")
+        ?? throw new IOException($"Embedded Elixir runtime {name} is missing.");
+      using var reader = new StreamReader(stream);
+      return reader.ReadToEnd();
+    })));
 
   private void CheckAssumptions(DafnyProgram program) {
     var trusted = new HashSet<string>(StringComparer.Ordinal);
@@ -64,6 +65,8 @@ public sealed class ElixirBackend(DafnyOptions options, bool allowExterns = fals
       Options.OutputWriter.Status("Trusted native extern contracts (implementations not verified): " +
         string.Join(", ", trusted.Order(StringComparer.Ordinal))).GetAwaiter().GetResult();
     }
+    Options.OutputWriter.Status("Elixir assumption audit passed: complete linked source tree, no disallowed assumptions.")
+      .GetAwaiter().GetResult();
   }
 
   public override void Compile(DafnyProgram dafnyProgram, string dafnyProgramName, ConcreteSyntaxTree output) {

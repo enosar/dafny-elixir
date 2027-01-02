@@ -51,11 +51,12 @@ python3 tools/compile.py examples/BehavioralMatrix.dfy --output generated/matrix
 elixir -r generated/matrix.ex -e 'IO.inspect(DafnyElixir.M_Matrix.df_Arithmetic(-5, 2))'
 ```
 
-Compilation runs audit, proof analysis, determinism checking and actual native
-compilation. Structured compiler diagnostics are checked explicitly: warnings,
-including undefined native bindings, fail publication. The wrapper has no
-skip-verification option, and the backend rejects unverified/forced compilation.
-Unsupported source must fail rather than produce an invented implementation.
+Compilation runs proof analysis, determinism checking, a complete linked-tree
+assumption audit inside the selected Elixir backend, and actual native compilation.
+The audit uses the same resolved target-specific program, not a second parse under
+the standalone auditor's default C# target. Structured diagnostics, including
+undefined native bindings, fail publication. There is no skip-verification option;
+unverified/forced compilation and every disallowed assumption remain errors.
 
 The output is staged and atomically published only after success. Failure leaves
 any previous output untouched. Check the exit status: an old `.ex` file is not
@@ -99,6 +100,15 @@ dependency-free Mix project with generated and native modules under `lib/`.
 | `seq<T>` | Immutable tuple; empty sequence `{}` |
 | `Module.Type.Ctor(a, b)` | `{:"Module.Type.Ctor", a, b}` |
 | Nullary `Module.Type.Ctor` | `{:"Module.Type.Ctor"}` |
+| `(T, U)` / `()` | `{:"$dafny.tuple", t, u}` / `{:"$dafny.tuple"}`; ghost fields omitted |
+| `set<T>` / executable `iset<T>` | `MapSet` with canonical Dafny values |
+| `map<K,V>` / executable `imap<K,V>` | Plain immutable Elixir map |
+| `multiset<T>` | `{:"$dafny.multiset", %{value => positive_count}}`; zero counts absent |
+| `real` | `{:"$dafny.real", numerator, denominator}`; coprime integers, denominator positive |
+| `char` / `string` | Integer in configured character domain / tuple of those characters |
+| `bvN` | Nonnegative integer smaller than `2^N`; `bv0` is zero |
+| Compiled `ORDINAL` | Nonnegative integer; zero is a limit, no runtime omega |
+| Value aliases/subsets/newtypes | Underlying value representation; source constraints/witnesses stay verified |
 
 Named module `Foo.Bar` becomes `DafnyElixir.M_Foo.M_Bar`. The implicit default
 module becomes `DafnyElixir.Default`, with `$default` as its datatype-tag prefix.
@@ -111,6 +121,69 @@ Sequences are not Elixir lists. Integer division/modulus obey
 and sequence-bound violations raise `ArgumentError`. This is not a general runtime
 contract checker: native callers must supply Dafny-typed inputs and satisfy each
 function's preconditions.
+
+### Value operations and boundaries
+
+Sets support mathematical equality, subset/superset/proper relations,
+disjointness, union/intersection/difference, membership and cardinality.
+Multisets retain multiplicities: union adds counts, intersection takes minima,
+difference saturates at zero, cardinality sums counts, and zero updates remove
+entries. Sequence/set conversions preserve the appropriate occurrence counts.
+
+Maps retain immutable old versions. Literal duplicate keys and merge conflicts
+use the rightmost value. Missing-key lookup raises `ArgumentError`, never an
+invented `nil` default. `Keys`/`Values` return sets and `Items` returns a set of
+tagged Dafny pairs, not untagged native `{key,value}` entries. Basic maps can store
+functions; operations needing value equality remain subject to Dafny's checks.
+Unordered collection operations do not expose a promised iteration order.
+
+Use `DafnyElixir.Runtime.Values.real(n, d)` for native rational construction.
+Canonical normalization is required for equality, including nested collection
+keys. Native callers must not fabricate unreduced or negative-denominator tuples.
+Arithmetic remains exact; `.Floor` rounds toward negative infinity and an
+integral cast is not a substitute for flooring a fraction.
+
+Characters follow the actual Dafny Unicode option: scalar values exclude
+surrogates, while legacy UTF-16 permits individual surrogate units. Strings keep
+sequence indexing/prefix semantics; they are neither UTF-8 binaries nor
+grapheme-normalized text. Bitvectors use modular arithmetic at their declared
+width, including widths greater than a machine word; casts and shift/rotation
+counts retain their verified range obligations.
+
+Custom subsets/newtypes erase to their value representation. Dafny still checks
+constraints, casts and witnesses. Integer `nativeType` choices describe valid
+ranges, not narrowed machine integers on BEAM. The native catalog covers byte,
+sbyte, ushort, short, uint, int, number, ulong, long, udoublelong and doublelong.
+Witnesses do not introduce default initializers for excluded arrays/method locals.
+
+Bounded set/map comprehensions and `forall`/`exists` use the resolver's executable
+integer, boolean, character, collection, enum, singleton or powerset pools.
+Reversed integer bounds are empty, dependent ranges retain binder scope, and
+quantifiers short-circuit. Powersets may be exponentially expensive: there is
+no arbitrary cardinality cap or truncation pretending to preserve semantics.
+This correctness-first profile has no general runtime-performance guarantee.
+
+Run individual value gates with:
+
+```sh
+python3 tests/check_value_types.py
+python3 tests/check_value_collections.py
+python3 tests/check_value_scalars.py
+python3 tests/check_value_bounds.py
+python3 tests/check_value_sequences.py
+```
+
+These gates include complete official-backend/independent/native values,
+opaque callbacks and failure prefixes, closures, Unicode/legacy boundaries,
+exact arithmetic and failed-proof/publication checks. Legacy UTF-16 uses the
+official C# oracle because the pinned Python backend mishandles an astral literal
+in that mode. The [compatibility guide](dafny-compatibility.md#value-profile-evidence-and-upstream-limitations)
+records the separate upstream verifier crash for raw rotation-method values;
+mandatory verification is never bypassed to make that form compile.
+
+Heap-backed arrays/objects/traits, methods/loops, lazy co-datatypes and iterators
+remain rejected. Immutable values are not a substitute for shared mutable
+identity or a suspended computation.
 
 ## Verification
 

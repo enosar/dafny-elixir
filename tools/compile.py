@@ -32,16 +32,6 @@ def compile_sources(
     if shutil.which("elixir") is None:
         raise ToolError("Put Elixir 1.18+ and its Erlang/OTP tools on PATH (elixir is missing).")
     source_names = [str(source) for source in sources]
-    audit_command = [dafny, "audit"]
-    if allow_externs:
-        # Print the report without turning expected extern findings into a
-        # warning failure. The backend checks every exact-tree assumption and
-        # permits only explicit native contracts, never arbitrary proof escapes.
-        audit_command += ["--report-format", "txt", "--allow-external-contracts"]
-    audit = run([*audit_command, *source_names])
-    print(audit, end="")
-    if not allow_externs and "Dafny auditor completed with 0 findings" not in audit.splitlines():
-        raise ToolError("Dafny audit reported trust findings; no Elixir output was published.")
     if native_sources or allow_externs:
         print("Native Elixir code and permitted extern contracts are trusted, not verified implementations.")
     plugin = str(PLUGIN) + (",allow-externs" if allow_externs else "")

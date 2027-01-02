@@ -16,6 +16,9 @@
     <Reference Include="System.CommandLine"><HintPath>$(DafnyHome)/System.CommandLine.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="OmniSharp.Extensions.LanguageProtocol"><HintPath>$(DafnyHome)/OmniSharp.Extensions.LanguageProtocol.dll</HintPath><Private>false</Private></Reference>
     <EmbeddedResource Include="../../runtime/dafny_elixir_runtime.ex" LogicalName="DafnyElixir.Runtime.ex" />
+    <EmbeddedResource Include="../../runtime/dafny_elixir_values.ex" LogicalName="DafnyElixir.Values.ex" />
+    <EmbeddedResource Include="../../runtime/dafny_elixir_collections.ex" LogicalName="DafnyElixir.Collections.ex" />
+    <EmbeddedResource Include="../../runtime/dafny_elixir_enumeration.ex" LogicalName="DafnyElixir.Enumeration.ex" />
     <EmbeddedResource Include="../../runtime/quoted_ast_host.exs" LogicalName="DafnyElixir.QuotedAstHost.exs" />
   </ItemGroup>
   <Target Name="RequireDafnyHome" BeforeTargets="ResolveReferences">

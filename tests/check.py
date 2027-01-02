@@ -25,6 +25,11 @@ from check_filters import run_filters
 from check_slices import run_slices
 from check_scalar_traversal import run_scalar_traversal
 from check_call_patterns import run_call_patterns
+from check_value_types import run_value_types
+from check_value_collections import run_value_collections
+from check_value_scalars import run_value_scalars
+from check_value_bounds import run_value_bounds
+from check_value_sequences import run_value_sequences
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
@@ -200,19 +205,10 @@ def check_runtime(output):
 
 
 UNSUPPORTED = {
-    "set": "function F(s: set<int>): bool { 0 in s }\n",
-    "map": "function F(m: map<int, int>): nat { |m| }\n",
-    "multiset": "function F(m: multiset<int>): nat { |m| }\n",
-    "string": 'function F(): string { "not supported" }\n',
-    "char": "function F(): char { 'x' }\n",
-    "real": "function F(x: real): real { x + 1.0 }\n",
-    "bitvector": "function F(x: bv8): bv8 { x }\n",
     "method": "method F() {}\n",
     "class": "class HeapObject { var value: int constructor() { value := 0; } }\n",
     "array": "function F(xs: array<int>): int reads xs { xs.Length }\n",
     "coinduction": "codatatype Stream = More(head: int, tail: Stream)\n",
-    "subset": "type NonZero = x: int | x != 0 witness 1\nfunction F(x: NonZero): int { x }\n",
-    "tuple": "function F(x: int): (int, int) { (x, x) }\n",
 }
 
 
@@ -227,7 +223,6 @@ def negative_cases(scratch):
         ("axiom", "lemma Unsound() ensures false { assume {:axiom} false; }\n", "trust"),
         ("extern", "function {:extern} Foreign(x: int): int { x }\n", "trust"),
         ("ghost-read", "datatype ProofOnly = C(ghost value: int)\nfunction F(x: ProofOnly): int { x.value }\n", "ghost"),
-        ("native", 'newtype {:nativeType "byte"} Byte = x: int | 0 <= x < 256 witness 0\n', "native"),
     ]
     trust = scratch / "IncludedTrust.dfy"
     trust.write_text("module IncludedTrust { function {:verify false} F(x: int): int ensures F(x) > x { x } }\n")
@@ -281,10 +276,6 @@ def check_negative(scratch):
             require(re.search(r"Error:.*(?:determin|unsupported)", diagnostic, re.I)
                     and not PROOF_FAILURE.search(diagnostic),
                     f"Expected nondeterminism or unsupported diagnostic: {diagnostic}")
-        elif category == "native":
-            require(re.search(r"Error:.*nativeType.*supported.*compilation target", diagnostic, re.I)
-                    and not PROOF_FAILURE.search(diagnostic),
-                    f"Expected target-native-type capability rejection: {diagnostic}")
         elif category == "ghost":
             require(re.search(r"ghost.*(specification|runtime|compiled)|specification.*ghost", diagnostic, re.I)
                     and not PROOF_FAILURE.search(diagnostic),
@@ -304,7 +295,7 @@ def check_negative(scratch):
     original = output.read_bytes()
     probe = ["elixir", "-r", output, "-e", "IO.puts(DafnyElixir.Default.df_Preserved(41))"]
     require(run(probe).stdout.strip() == "42", "Pre-existing output is not runnable")
-    for name in ("set", "syntax", "postcondition"):
+    for name in ("array", "syntax", "postcondition"):
         path = scratch / ("negative-" + name + ".dfy")
         result = run([sys.executable, ROOT / "tools/compile.py", path, "--output", output], check=False)
         require(result.returncode != 0 and output.read_bytes() == original,
@@ -360,8 +351,13 @@ def main():
         run_scalar_traversal(scratch, dafny)
         run_filters(scratch, dafny)
         run_call_patterns(scratch)
+        run_value_types(scratch, dafny)
+        run_value_scalars(scratch, dafny)
+        run_value_collections(scratch, dafny)
+        run_value_bounds(scratch, dafny)
+        run_value_sequences(scratch, dafny)
         run_projects(scratch)
-        print("PASS: base, staged AST/module/function/native integration, sequence lowering, call/chain/pattern semantics and paired-project checks")
+        print("PASS: base, staged AST/module/function/native integration, sequence lowering, value types/collections/bounds, call/chain/pattern semantics and paired-project checks")
         print("Verified source contracts and finite translation evidence; not compiler or database/I/O proofs.")
 
 

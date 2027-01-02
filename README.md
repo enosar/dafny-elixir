@@ -65,6 +65,26 @@ is a separate opt-in: adapters, macros and OTP hosts are trusted code, not
 verified implementations. The checks run generated policy inside a real
 GenServer and compile it with native modules in a clean Mix project.
 
+## Use value types and collections
+
+The value profile includes sets, maps, multisets, source tuples, type aliases,
+custom subsets/newtypes, characters/strings, exact rational reals, bitvectors and
+compiled ordinals. Sequences support construction, partitions and prefix tests.
+Bounded comprehensions and quantifiers run natively too.
+
+```sh
+python3 tools/compile.py examples/values/Collections.dfy --output generated/collections.ex
+elixir -r generated/collections.ex -e 'IO.inspect(DafnyElixir.M_ValueCollections.df_Maps(1, 2))'
+python3 tests/check_value_collections.py
+```
+
+The [value calling convention](docs/development.md#calling-the-generated-library)
+keeps native maps and `MapSet`s explicit. Strings remain character-sequence
+tuples, and exact reals are not floats. See the
+[compatibility limits](docs/dafny-compatibility.md#value-profile-evidence-and-upstream-limitations)
+for the pinned upstream rotation-value and legacy Python character issues.
+Heap-backed arrays/objects/traits, lazy co-datatypes and iterators remain unsupported.
+
 ## Compare ten small projects
 
 The [paired sample projects](examples/paired/README.md) implement ten decision
