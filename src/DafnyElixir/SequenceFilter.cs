@@ -4,7 +4,8 @@ using static DafnyElixir.SequenceRecursion;
 namespace DafnyElixir;
 
 internal sealed record SequenceFilterPlan(
-  IVariable Sequence, Expression Predicate, Expression Element, bool KeepWhenTrue);
+  IVariable Sequence, Expression Predicate, Expression Element, bool KeepWhenTrue,
+  FunctionCallExpr KeptCall, FunctionCallExpr SkippedCall);
 
 /// <summary>Only singleton/skip branches over the same unit tail can use a cursor.</summary>
 internal static class SequenceFilter {
@@ -35,51 +36,18 @@ internal static class SequenceFilter {
     }
     if (kept is not BinaryExpr { ResolvedOp: BinaryExpr.ResolvedOpcode.Concat } concat ||
         Resolve(concat.E0) is not SeqDisplayExpr { Elements.Count: 1 } head ||
-        !UnitTail(concat.E1, function, sequence) || !UnitTail(skipped, function, sequence) ||
+        UnitTail(concat.E1, function, sequence) is not { } keptCall ||
+        UnitTail(skipped, function, sequence) is not { } skippedCall ||
         !CursorOnly(selection.Test, sequence) || !CursorOnly(head.Elements[0], sequence) ||
         !NoSelfReference(selection.Test, function) || !NoSelfReference(head.Elements[0], function)) {
       return null;
     }
-    return new SequenceFilterPlan(sequence, selection.Test, head.Elements[0], keepWhenTrue);
+    return new SequenceFilterPlan(sequence, selection.Test, head.Elements[0], keepWhenTrue,
+      keptCall, skippedCall);
   }
 
   private static bool Ordinary(ITEExpr conditional) =>
     !conditional.IsBindingGuard && conditional.HowToCompile is not
       (ITEExpr.ITECompilation.CompileJustThenBranch or ITEExpr.ITECompilation.CompileJustElseBranch);
 
-  private static bool UnitTail(Expression expression, Function function, IVariable sequence) {
-    if (Resolve(expression) is not FunctionCallExpr call || call.IsByMethodCall ||
-        !ReferenceEquals(call.Function, function) || call.Args.Count != function.Ins.Count) {
-      return false;
-    }
-    for (var index = 0; index < function.Ins.Count; index++) {
-      var parameter = function.Ins[index];
-      if (parameter.IsGhost) {
-        continue;
-      }
-      var argument = Resolve(call.Args[index]);
-      if (ReferenceEquals(parameter, sequence)) {
-        if (argument is not SeqSelectExpr { SelectOne: false } tail ||
-            !IsVariable(tail.Seq, sequence) || !IsInteger(tail.E0, 1) ||
-            (tail.E1 != null && !IsLength(tail.E1, sequence))) {
-          return false;
-        }
-      } else if (!IsVariable(argument, parameter)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private static bool NoSelfReference(Expression expression, Function function) {
-    expression = Resolve(expression);
-    if (expression is FunctionCallExpr call && ReferenceEquals(call.Function, function) ||
-        expression is MemberSelectExpr select && ReferenceEquals(select.Member, function)) {
-      return false;
-    }
-    if (expression is StmtExpr { S.IsGhost: true } proof) {
-      return NoSelfReference(proof.E, function);
-    }
-    return expression.SubExpressions.All(child => NoSelfReference(child, function));
-  }
 }

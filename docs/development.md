@@ -216,14 +216,14 @@ timing assertions. See the [feature-stress modes](../examples/paired/README.md#n
 The compiler recognizes a conservative structural map, independent of its name:
 an empty-sequence test returning `[]`, otherwise a singleton head concatenated
 with a call to the same function on `xs[1..]`. The sequence parameter can appear
-in any argument position; other runtime arguments must be unchanged variables.
+in any argument position; other runtime arguments can carry changing state.
 Commuted zero equality and the explicit slice upper bound `|xs|` also match.
 
 The head may read `xs[0]` or `|xs|`, including inside captured closures, but may
-not expose the whole current sequence or select another index/slice. Changed
-arguments, multiple output heads, reversed concatenation and different guards
-retain the original lowering. Helpers requiring more than 255 BEAM arguments
-also retain it. Ghost arguments remain erased.
+not expose the whole current sequence or select another index/slice. Multiple
+output heads, reversed concatenation and different guards retain the original
+lowering. Helpers requiring more than 255 BEAM arguments also retain it.
+Ghost arguments remain erased.
 
 Structural filters/filter-maps also match this empty base followed by a
 conditional whose retained branch prepends exactly one element to the same
@@ -231,10 +231,17 @@ unit-tail self call and whose discarded branch is just that call. Either
 predicate polarity is supported. Predicate and mapped head may read only the
 current head and remaining length from the sequence, including in closures;
 the entire suffix must not escape even through a deferred closure. Both branch
-calls must leave every other runtime argument unchanged. Recursive function
-references in the predicate/head, binding/ghost-only guards, nonunit or unequal
-tails and helper arity overflow retain ordinary lowering. No function name has
-special meaning and no source algorithm or extern trust policy is changed.
+calls advance the same unit tail; their other arguments may update differently.
+Recursive function references in the predicate/head, binding/ghost-only guards,
+nonunit or unequal tails and helper arity overflow retain ordinary lowering.
+No function name has special meaning and no source algorithm or extern trust
+policy is changed.
+
+Updated runtime arguments may use the current head and remaining length, but
+cannot expose the whole primary suffix or contain direct/first-class self
+references. Such nonmatching updates retain ordinary lowering. Arguments to the
+next call are evaluated once, left-to-right, using the old parameter bindings;
+state updates are simultaneous, not sequential assignments.
 
 For matches, the public function still accepts/returns tuple-backed sequences.
 A private tail-recursive helper traverses the original tuple by index, evaluates
@@ -245,10 +252,12 @@ are not hoisted, duplicated or reordered. This is not general loop/fold lowering
 automatic fusion, native algorithm substitution or a hot-code-upgrade protocol.
 
 For filters the helper evaluates the predicate exactly once, then evaluates
-the mapped head only in the retained branch, before the next predicate.
-The inverted shape swaps branches without negating the predicate. Callback
-effects/exceptions and closure captures therefore retain the ordinary
-expression order; discarded heads are never runtime-evaluated eagerly.
+the mapped head only in the retained branch. A fresh local head binding ensures
+it runs **before** any changed recursive arguments, even though the private
+accumulator parameter comes last. Only the selected branch's updates run;
+failures prevent later arguments and iterations. The inverted shape swaps
+branches without negating the predicate. Callback effects/exceptions and deferred
+closure captures retain ordinary expression order; discarded heads are not eager.
 
 The sequence regression gate checks values, callback order/failure, closures,
 adjacent nonmatching forms and reductions scaling rather than elapsed-time limits:
@@ -256,6 +265,7 @@ adjacent nonmatching forms and reductions scaling rather than elapsed-time limit
 ```sh
 nix develop --command python3 tests/check_sequences.py
 nix develop --command python3 tests/check_filters.py
+nix develop --command python3 tests/check_stateful.py
 ```
 
 The filter gate verifies `examples/optimization/FilterKernels.dfy`, compares
@@ -266,7 +276,9 @@ nonmatches and the 253-argument fallback.
 It also retains proof/type-failure publication checks. Fresh-process median
 reductions at 128/512 elements guard selection (all/none), mapped/inverted
 selection and existing map scaling with a loose 8x bound, never a time limit.
-`tests/check.py`, and therefore `nix flake check`, runs both gates.
+`tests/check.py`, and therefore `nix flake check`, runs these gates plus the
+state-carrying cursor gate, which compares official-Python/native results and
+exercises ordered updates, failures, deferred captures and fallback behavior.
 
 Reproducible filter measurement entrypoints after `tools/compile.py
 examples/optimization/FilterKernels.dfy --output /tmp/filters.ex` are
@@ -421,6 +433,111 @@ git worktree remove ../dafny-elixir-performance-base
 Build/proof diagnostics go to stderr; stdout is a JSON report including runtime
 environment, repetition counts, timing medians and reductions. Generated
 libraries remain in temporary directories. Timing is never a unit-test threshold.
+
+## Profiler-driven generated workloads
+
+`tools/profile_generated.py` audits, verifies and compiles all ten paired source
+applications together, then runs their actual public adapters and the actual
+generated eligibility helper in loops. There are no handwritten optimized
+alternatives. At baseline `6a929dd5478132752f96bf1abc7c5c19c032fafd`, this produced
+55,089 bytes / 2,155 lines of Elixir across 31 generated domain modules and
+78 exported `df_` functions. Source verification reported 89 verified, zero
+errors and zero audit findings; generated Elixir compiled with warnings-as-errors.
+These are code-volume counts, not a claim that every export executes.
+
+The baseline profiling suite executed 7,744 public application evaluations,
+plus three 32-iteration eligibility workloads of 4,096 elements each. OTP
+`eprof` recorded 179,591,290 calls. Application inputs are deterministic bounded
+valid cases from the existing independent project oracles, including a larger
+256-score ranking case. The JSON retains complete inputs/expected results,
+corpus and generated-code hashes, all function-attribution rows and loop counts.
+
+The profiles expose real copying costs: eligibility spent over 90% of its
+instrumented attributed time in `tuple_to_list`/`list_to_tuple`. The ranking
+application batch also spent 31.97% in `Enum.map_range` and 19.86% in the
+runtime's small-window slice lambda. Those are separate remaining costs, not
+speedups claimed for this change.
+
+The eligibility cause was structural: `start + 1` prevented the old invariant-
+argument filter matcher from selecting a cursor. The state-carrying map/filter
+lowering now preserves those updates while traversing one immutable input tuple
+and building one output tuple. It does not replace the source algorithm or
+special-case the eligibility function's name.
+
+Profiling and measurement run in **separate VMs**. `eprof` is worker-only
+call-time instrumentation, not sampling, allocation-byte accounting or an
+unprofiled speedup clock. Measurements use seven fresh monitored workers, two
+warmups and calibrated repetitions. Independent full outputs are checked before
+and after loops. Startup, compilation, input creation and checks are outside
+the measured loop; native adapter conversions remain inside public operations.
+There are no elapsed-time CI thresholds.
+
+```sh
+git worktree add --detach ../dafny-elixir-profile-base \
+  6a929dd5478132752f96bf1abc7c5c19c032fafd
+nix develop --command python3 tools/profile_generated.py \
+  --repository ../dafny-elixir-profile-base --label baseline
+nix develop --command python3 tools/profile_generated.py --label candidate
+git worktree remove ../dafny-elixir-profile-base
+```
+
+Select `--mode profile` or `--mode measure` to run only that phase, or
+`--workloads eligibility ranked_selection` to select workloads. The invoking
+worktree supplies the common harness/oracles even with `--repository`, so
+baseline and candidate share the same input fingerprint.
+
+As with the existing private map/filter helpers, an active optimized traversal
+continues in its compiled kernel version. Per-recursive-call public hot-code
+replacement, stack shape and tracing are not preserved protocols. Public entry
+names and cross-module dispatch remain unchanged; deploying mixed versions while
+a traversal is active requires a separate upgrade policy.
+
+### Measured state-carrying cursor results
+
+The final candidate used the same corpus hash and unchanged Dafny application
+algorithms as the baseline above. These are unprofiled median microseconds per
+operation, not ratios of instrumented `eprof` times:
+
+| Actual generated operation | Before µs | After µs | Speedup |
+|---|---:|---:|---:|
+| Eligible, all kept, 128 scores | 192.977 | 3.891 | 49.59× |
+| Eligible, all kept, 512 scores | 1915.113 | 18.874 | 101.47× |
+| Eligible, all kept, 2048 scores | 33301.544 | 81.971 | 406.26× |
+| Eligible, all kept, 4096 scores | 170062.595 | 253.321 | 671.33× |
+| Eligible, half kept, 4096 scores | 91139.897 | 105.861 | 860.94× |
+| Eligible, none kept, 4096 scores | 66975.893 | 48.645 | 1376.83× |
+| Inventory public adapter, 12-input batch | 4330.584 | 2824.103 | 1.53× |
+| Ranking public adapter, 13-input batch | 64088.618 | 62277.504 | 1.03× |
+| Access policy public adapter, 12-input batch | 372.007 | 373.324 | 0.996× |
+| Telemetry public adapter, 12-input batch | 199.833 | 205.701 | 0.971× |
+
+These are machine/workload-specific observations, not universal gains or
+confidence intervals. The other six public application batches ranged from
+1.01× to 1.09×; those small changes are not attributed to this pass. The ranking
+pipeline is still dominated by ordinary insertion/slicing work. A helper's large
+speedup must not be extrapolated to full application latency.
+
+For 32 all-kept 4096-score profile iterations, tuple conversion calls fell from
+653,184 to **32 output conversions**, with no traced `seq_slice` or `seq_concat`
+calls in the optimized eligibility traversal. Full app profiling still includes
+other copying paths. The new inventory `Decode` cursor retains slicing of its
+separately advancing quantity sequence; it does not claim lockstep multi-cursor
+lowering. Allocation bytes and peak memory were not measured.
+
+The first implementation unnecessarily changed invariant-argument helper
+instruction order. An access-policy timing warning prompted an alternating
+baseline/candidate control and a BEAM comparison; opcode counts matched but
+register/GC liveness and instruction order differed. The final emitter retains
+the original invariant path and binds a head only when state arguments change.
+The three access-policy map helper instruction streams then matched baseline
+exactly apart from line metadata. This was a report-only experiment, not a
+permanent code-shape test.
+
+`tests/check_stateful.py` passed 222 independent expected/official-Python/native
+comparisons, callback/update/failure and deferred-capture checks, unsafe-shape
+fallbacks, 252/253-runtime-argument boundaries and four negative publication
+checks. Existing sequence and filter gates also passed. The canonical gate
+includes these behavioral checks, not profiler percentages or speedup thresholds.
 
 ## What is proved
 

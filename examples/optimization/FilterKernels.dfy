@@ -37,7 +37,7 @@ module FilterKernels {
     decreases |xs|
   { if |xs| == 0 then [] else [f(xs[0])] + Map(xs[1..], f) }
 
-  // Adjacent shapes deliberately retain ordinary sequence recursion.
+  // Adjacent shapes exercise fallbacks as well as an advancing-state filter.
   function WholePredicate(xs: seq<int>, p: seq<int> -> bool, f: int -> int): seq<int>
     decreases |xs|
   { if |xs| == 0 then [] else if p(xs) then [f(xs[0])] + WholePredicate(xs[1..], p, f) else WholePredicate(xs[1..], p, f) }
