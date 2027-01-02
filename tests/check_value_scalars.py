@@ -88,7 +88,7 @@ def legacy_checks(scratch: Path, dafny: Path):
     # compile.py intentionally has no arbitrary-option escape hatch. Exercise the
     # backend's actual program option through a separately audited official CLI build.
     sys.path.insert(0, str(ROOT / "tools"))
-    from common import PLUGIN
+    from common import PLUGIN, dotnet_tool
     source = scratch / "LegacyScalars.dfy"
     source.write_text(r'''module LegacyScalars {
   function Units(): seq<int> {
@@ -114,8 +114,30 @@ def legacy_checks(scratch: Path, dafny: Path):
     entrypoint.write_text(source.read_text(encoding="utf-8") +
                           '\nmethod Main() { print LegacyScalars.Units(), "\\n", LegacyScalars.Cast(57343), "\\n"; }\n',
                           encoding="utf-8")
-    result = run([dafny, "run", "--target", "cs", "--unicode-char:false", "--enforce-determinism",
-                  "--analyze-proofs", "--verify-included-files", entrypoint])
+    run([dafny, "translate", "cs", "--include-runtime", "--unicode-char:false",
+         "--enforce-determinism", "--analyze-proofs", "--verify-included-files", entrypoint])
+    # Compile the official source unchanged against .NET 8's framework assemblies.
+    # Dafny's generated project requests old NuGet BCL packages, which cannot be
+    # restored inside Nix's network-disabled check sandbox.
+    config = scratch / "NuGet.Config"
+    config.write_text('<configuration><packageSources><clear /></packageSources></configuration>\n',
+                      encoding="utf-8")
+    project = scratch / "LegacyScalarOracle.csproj"
+    project.write_text("""<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup><Compile Include="LegacyScalarMain.cs" /></ItemGroup>
+</Project>
+""", encoding="utf-8")
+    dotnet = dotnet_tool()
+    binaries = scratch / "legacy-reference-bin"
+    run([dotnet, "build", project, "--configfile", config, "--output", binaries,
+         "--nologo", "--verbosity", "quiet"])
+    result = run([dotnet, binaries / "LegacyScalarOracle.dll"])
     lines = result.stdout.splitlines()
     require(json.loads(lines[-2]) == [4, 65, 55357, 56960, 55296] and json.loads(lines[-1]) == 57343,
             "Official C# legacy UTF16 code-unit differential failed")

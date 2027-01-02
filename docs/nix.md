@@ -53,6 +53,13 @@ The flake and lock remain authoritative; this table records their selection,
 not a second installer script. Do not override them with local tool paths when
 reporting reproducibility.
 
+The legacy UTF-16 oracle verifies/translates with the official C# backend and
+embeds its runtime source. A package-free `net8.0` harness compiles that source
+unchanged against the pinned SDK's framework assemblies; a scratch `NuGet.Config`
+clears all package feeds. Dafny's generated project requests old NuGet BCL
+packages and is not used, so this reference check needs neither network access
+nor a pre-populated package cache.
+
 Run the real suite against your working tree without entering an interactive
 shell:
 
