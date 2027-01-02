@@ -61,6 +61,8 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
             new SequenceRecursionPlan(filter.Sequence, filter.Element, filter.KeptCall), filter);
         } else if (SequenceRecursion.MatchScalar(function) is { } scalar) {
           (body, kernel) = EmitScalarSequence(function, arguments, scalar);
+        } else if (DatatypeRecursion.Match(function) is { } collector) {
+          (body, kernel) = EmitDatatypeCollector(function, arguments, collector);
         } else {
           body = Expr(function.Body!);
         }
@@ -176,6 +178,67 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
     var kernel = Ast.Call("defp", Ast.Call(name, parameters),
       Ast.Keyword(("do", Ast.Block([Use(parameters), body]))));
     return (wrapper, kernel);
+  }
+
+  private (AstTerm Body, AstTerm Kernel) EmitDatatypeCollector(
+    Function function, List<AstTerm> arguments, DatatypeRecursionPlan collector) {
+    var name = "__dafny_datatype_collect_" + nextSequenceKernel++;
+    var accumulator = Fresh();
+    var parameters = arguments.Append(accumulator).ToArray();
+    var finish = Ast.Remote(":erlang", "list_to_tuple",
+      [Ast.Remote(":lists", "reverse", [accumulator])]);
+
+    // Retain the ordinary checks on transparent source wrappers, including
+    // attributes on the nested match before it was flattened.
+    CheckCollectorExpression(function.Body!);
+    AstTerm EmitBranch(Expression expression, DatatypeRecursionStep? step) {
+      var shape = CheckCollectorExpression(expression);
+      if (shape is LetExpr let) {
+        return Let(let, body => EmitBranch(body, step));
+      }
+      if (step == null) {
+        return finish;
+      }
+      var concat = (BinaryExpr)shape;
+      CheckCollectorExpression(concat.E0);
+      var element = Expr(step.Element);
+      var head = Fresh();
+      CheckCollectorExpression(concat.E1);
+      var call = step.RecursiveCall;
+      var next = new List<AstTerm>(parameters.Length);
+      for (var i = 0; i < call.Args.Count; i++) {
+        if (!call.Function.Ins[i].IsGhost) {
+          next.Add(Expr(call.Args[i]));
+        }
+      }
+      next.Add(Ast.List(Ast.Call("|", head, accumulator)));
+      // Bind the head before any updated argument runs. All next arguments
+      // still refer to the old node/field/state bindings, including closures.
+      return Ast.Block([Ast.Call("=", head, element), Ast.Call(name, next)]);
+    }
+    var body = Match(collector.Match,
+      (expression, clauseIndex) => EmitBranch(expression, collector.Steps[clauseIndex]));
+    var kernel = Ast.Call("defp", Ast.Call(name, parameters),
+      Ast.Keyword(("do", Ast.Block([Use(parameters), body]))));
+    return (Ast.Call(name, arguments.Append(Ast.List())), kernel);
+  }
+
+  private Expression CheckCollectorExpression(Expression expression) {
+    CheckType(expression.Type, expression);
+    if (expression is ConcreteSyntaxExpression concrete) {
+      return CheckCollectorExpression(concrete.ResolvedExpression ??
+        throw Fail(concrete, "unresolved concrete expression"));
+    }
+    if (expression is not LetExpr) {
+      foreach (var type in expression.ComponentTypes) {
+        CheckType(type, expression);
+      }
+    }
+    if (expression is NestedMatchExpr match) {
+      CheckAttributes(match, match.Attributes);
+      return CheckCollectorExpression(match.Flattened ?? throw Fail(match, "unresolved nested match"));
+    }
+    return expression;
   }
 
   private static List<ModuleDefinition> ModulePath(ModuleDefinition module) {
@@ -639,7 +702,7 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
       .Where((_, i) => !pattern.Ctor.Formals[i].IsGhost).Select(Pattern)));
   }
 
-  private AstTerm Let(LetExpr let) {
+  private AstTerm Let(LetExpr let, Func<Expression, AstTerm>? emitBody = null) {
     CheckAttributes(let, let.Attributes);
     if (!let.Exact) {
       throw Fail(let, "nondeterministic let-such-that expressions");
@@ -656,25 +719,27 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
       patterns.Add(Pattern(pattern));
       bound.AddRange(pattern.Vars.Where(v => !v.IsGhost).Select(Variable));
     }
-    var body = Expr(let.Body);
+    var body = emitBody == null ? Expr(let.Body) : emitBody(let.Body);
     return patterns.Count == 0 ? body : Case(Ast.TupleValue(values),
       [Branch([Ast.TupleValue(patterns)], Ast.Block([Use(bound), body]))]);
   }
 
-  private AstTerm Match(MatchExpr match) {
+  private AstTerm Match(MatchExpr match, Func<Expression, int, AstTerm>? emitBody = null) {
     if (match.Cases.Count == 0) {
       throw Fail(match, "empty runtime match");
     }
     var source = Expr(match.Source);
     var branches = new List<AstTerm>();
-    foreach (var clause in match.Cases) {
+    for (var clauseIndex = 0; clauseIndex < match.Cases.Count; clauseIndex++) {
+      var clause = match.Cases[clauseIndex];
       CheckAttributes(clause, clause.Attributes);
       if (clause.Ctor.IsGhost) {
         continue;
       }
       var arguments = clause.Arguments.Where((_, i) => !clause.Ctor.Formals[i].IsGhost).Select(Variable).ToList();
       var pattern = Ast.TupleValue(new[] { ConstructorTag(clause.Ctor) }.Concat(arguments));
-      branches.Add(Branch([pattern], Ast.Block([Use(arguments), Expr(clause.Body)])));
+      branches.Add(Branch([pattern], Ast.Block([Use(arguments),
+        emitBody == null ? Expr(clause.Body) : emitBody(clause.Body, clauseIndex)])));
     }
     return Case(source, branches);
   }
