@@ -40,4 +40,10 @@ module ValueSequences {
 
   function Membership(element: () -> int, source: () -> seq<int>): bool { element() in source() }
   function Nonmembership(element: () -> int, source: () -> seq<int>): bool { element() !in source() }
+
+  function TotalSetSizes(xs: seq<set<int>>): int
+    decreases |xs|
+  { if |xs| == 0 then 0 else |xs[0]| + TotalSetSizes(xs[1..]) }
+
+  function CountHeadSizes(xs: seq<int>): int { TotalSetSizes(SetHeads(xs)) }
 }

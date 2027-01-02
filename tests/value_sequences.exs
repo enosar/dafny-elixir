@@ -112,6 +112,8 @@ defmodule ValueSequenceChecks do
     equal(S.df_FilterSetHeads(input), values |> Enum.filter(&(&1 >= 0)) |> Enum.map(&MapSet.new([&1])) |> List.to_tuple())
     equal(S.df_SetHeads({}), {})
     equal(S.df_FilterSetHeads({-9, -1}), {})
+    equal(S.df_TotalSetSizes({MapSet.new([1, 2]), MapSet.new(), MapSet.new([3, 4, 5, 6])}), 6)
+    equal(S.df_TotalSetSizes({}), 0)
     %{constructed: Tuple.to_list(S.df_Construct(4, initializer)), captured: Enum.map(closures, & &1.(7)),
       strict_prefix: S.df_Prefix({1}, {1.0}), filtered_heads: tuple_size(S.df_FilterSetHeads(input))}
   end
@@ -122,7 +124,7 @@ defmodule ValueSequenceChecks do
   def encode(value) when is_tuple(value), do: value |> Tuple.to_list() |> Enum.map(&encode/1)
 
   def values do
-    allowed = MapSet.new(~w(Build Nested Prefix ProperPrefix Split HeadFacts))
+    allowed = MapSet.new(~w(Build Nested Prefix ProperPrefix Split HeadFacts CountHeadSizes))
     IO.stream(:stdio, :line) |> Enum.each(fn line ->
       request = JSON.decode!(line)
       unless request["module"] == "ValueSequences" and MapSet.member?(allowed, request["function"]),

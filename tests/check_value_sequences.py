@@ -44,6 +44,7 @@ def value_cases():
             add("Split", [xs, count], [xs[:count], xs[count:]])
     for xs in ([], [-9], [0], [7, -3, 0, 10**100], list(range(-8, 9))):
         add("HeadFacts", [xs], [True for _ in xs])
+        add("CountHeadSizes", [xs], len(xs))
     return cases
 
 

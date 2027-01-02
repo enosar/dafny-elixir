@@ -133,12 +133,6 @@ def negative_checks(scratch, previous):
   { if |xs| == 0 then 0 else xs[0] + Sum(xs[1..]) }
 }
 """, r"postcondition.*proved|verification.*error"),
-        ("unsupported_scalar", """module UnsupportedScalar {
-  function Count(xs: seq<set<int>>): int
-    decreases |xs|
-  { if |xs| == 0 then 0 else 1 + Count(xs[1..]) }
-}
-""", r"Elixir backend: unsupported runtime type.*set"),
     ]
     prior = previous.read_bytes()
     for name, text, diagnostic in cases:
