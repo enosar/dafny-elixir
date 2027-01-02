@@ -539,6 +539,89 @@ fallbacks, 252/253-runtime-argument boundaries and four negative publication
 checks. Existing sequence and filter gates also passed. The canonical gate
 includes these behavioral checks, not profiler percentages or speedup thresholds.
 
+## Call-heavy factory application experiment
+
+`examples/optimization/call_heavy/Main.dfy` adds eight modules and 89 exported
+functions: shared higher-order factories, four distinct twelve-stage lanes,
+datatype-based routing, context/packet records and two retained processing
+passes plus summaries. Both passes execute the lane stages; the example does
+not inflate its function count with unused copies.
+
+The explicit `--workloads call_heavy` profiler workload compiles these sources
+alongside all ten paired applications. Against generator
+`2277866f0244bd9ffc5cf1116cb85ad58e4f231a`, the combined library contained
+94,298 bytes / 3,900 lines and 167 exported `df_` functions. Dafny reported
+101 verified, zero errors and zero audit findings. Empty inputs, negative
+positions and arbitrary-size signed values have untimed exact checks; timed
+inputs use 128/512/2048 elements. Independent closed-form Python lane equations
+check both complete intermediate sequences and the summary.
+
+Eight profiled 2048-element runs recorded 2,662,634 calls. Literal-lambda maker
+exports accounted for 598,016 calls and 15.17% of instrumented self attribution;
+the full factory module, including required arithmetic/callback bodies,
+accounted for 33.26%. That entire fraction is not removable overhead.
+
+The generator now recognizes immediately applied, resolved factory calls whose
+body is a literal lambda. It binds every non-ghost creator input first, then every
+application input, once and left-to-right, even when unused. It emits the lambda
+body in a fresh variable environment with caller cursor contexts suspended;
+bindings and cursor contexts are restored after code generation. Opaque
+callbacks inside the body retain their order and may still throw or raise.
+This is bounded factory beta reduction, not general function inlining or an
+assumption that arbitrary creators are pure.
+
+Unknown/dynamic factories, native extern overrides, nonliteral creator bodies,
+active recursive expansions and budget overflow retain ordinary invocation.
+Bodies containing another lambda also retain their original maker: relocating
+an escaping lambda could change native function identity. Passing through an
+already captured function preserves that exact callable. The expansion limit
+is eight distinct active factories and 256 body-node/input units per source
+function; recursive/deep/branching factories keep working through fallbacks.
+Public maker definitions and arities remain available for native/escaping use.
+
+Separate untraced VMs, seven fresh monitored workers and the existing warmup/
+calibration protocol produced these full two-pass pipeline measurements:
+
+| Input elements | Before µs | After µs | Speedup |
+|---|---:|---:|---:|
+| 128 | 205.421 | 99.137 | 2.07× |
+| 512 | 770.323 | 354.607 | 2.17× |
+| 2048 | 2376.863 | 2070.482 | 1.15× |
+
+The same profile fell to 1,777,898 calls, with 155,648 maker-export calls left
+for ordinary/escaping paths. The final combined source was 98,819 bytes /
+4,471 lines. Raw samples vary substantially, particularly at 2048 elements;
+these medians are observations, not confidence intervals, universal 2× gains
+or ratios of profiler times. Allocation bytes were not measured. Named stage
+calls, dynamic Apply wrappers, arithmetic and record operations still survive.
+
+```sh
+git worktree add --detach ../dafny-elixir-call-base \
+  2277866f0244bd9ffc5cf1116cb85ad58e4f231a
+nix develop --command python3 tools/profile_generated.py \
+  --repository ../dafny-elixir-call-base --label baseline --workloads call_heavy
+nix develop --command python3 tools/profile_generated.py \
+  --label candidate --workloads call_heavy
+nix develop --command python3 tests/check_factory_apply.py
+git worktree remove ../dafny-elixir-call-base
+```
+
+The invoking checkout supplies the exercise and common oracle even when the
+baseline repository predates them. The original default `all` workload/corpus
+selection is unchanged. Canonical CI also compiles the exercise and compares
+small routing/signed/bignum cases with the official Python backend. The factory
+gate additionally checks creator/application/body callback order, failures,
+unused arguments, ghost erasure, lexical shadowing, native callable identity,
+cursor hygiene, explicit native overrides, recursion/depth limits and failed
+publication. It never asserts instruction layout or timing.
+
+Inlining uses the source factory definition from the compiled unit. Independently
+hot-loading a replacement factory without its callers no longer replaces those
+optimized call sites; deploy/reload the compiled unit consistently. Public native
+maker calls still dispatch normally. Trace counts and stack frames are not stable
+contracts. The comparison assumes one fixed source program, not mixed-version
+hot-code equivalence.
+
 ## What is proved
 
 Dafny proves contracts about the **Dafny source**, assuming its preconditions and

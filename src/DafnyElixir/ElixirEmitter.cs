@@ -8,10 +8,14 @@ namespace DafnyElixir;
 internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = false) {
   private readonly HashSet<Function> functions = new(ReferenceEqualityComparer.Instance);
   private readonly HashSet<IndDatatypeDecl> datatypes = new(ReferenceEqualityComparer.Instance);
-  private readonly Dictionary<IVariable, string> variables = new(ReferenceEqualityComparer.Instance);
+  private Dictionary<IVariable, string> variables = new(ReferenceEqualityComparer.Instance);
   private readonly Dictionary<Function, (string Module, string Name)> externs = new(ReferenceEqualityComparer.Instance);
   private int nextVariable;
   private int nextSequenceKernel;
+  private readonly HashSet<Function> activeFactories = new(ReferenceEqualityComparer.Instance);
+  private int factoryBudget;
+  private const int FactoryBudgetPerFunction = 256;
+  private const int FactoryDepthLimit = 8;
   private SequenceCursor? sequenceCursor;
   private sealed record SequenceCursor(IVariable Sequence, AstTerm Index, AstTerm Size);
   private ScalarCallCursor? scalarCallCursor;
@@ -44,6 +48,7 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
       foreach (var function in members) {
         variables.Clear();
         nextVariable = 0;
+        factoryBudget = FactoryBudgetPerFunction;
         var arguments = function.Ins.Where(f => !f.IsGhost).Select(Variable).ToList();
         AstTerm body;
         AstTerm? kernel = null;
@@ -370,6 +375,92 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
   private static AstTerm Case(AstTerm source, IEnumerable<AstTerm> branches) =>
     Ast.Call("case", source, Ast.Keyword(("do", Ast.List(branches))));
 
+  // Only eliminate a creation immediately consumed by application. Unknown or
+  // effectful creators retain ordinary calls; all supplied arguments still run.
+  private AstTerm? FactoryApplication(ApplyExpr apply) {
+    if (SequenceRecursion.Resolve(apply.Function) is not FunctionCallExpr call ||
+        !functions.Contains(call.Function) || call.Function.IsGhost || call.IsByMethodCall ||
+        externs.ContainsKey(call.Function) || call.Function.Body == null ||
+        call.Args.Count != call.Function.Ins.Count ||
+        SequenceRecursion.Resolve(call.Function.Body) is not LambdaExpr lambda ||
+        apply.Args.Count != lambda.BoundVars.Count ||
+        activeFactories.Count >= FactoryDepthLimit || activeFactories.Contains(call.Function)) {
+      return null;
+    }
+    var inputCount = call.Function.Ins.Count(parameter => !parameter.IsGhost) + apply.Args.Count;
+    var cost = FactoryBodyCost(lambda.Body, factoryBudget - inputCount);
+    if (cost < 0) {
+      return null;
+    }
+    // Preserve checks normally performed while emitting the creator expression.
+    foreach (var type in call.ComponentTypes) {
+      CheckType(type, call);
+    }
+    CheckAttributes(lambda, lambda.Attributes);
+    if (lambda.Reads.Expressions is { Count: > 0 }) {
+      throw Fail(lambda, "heap-dependent lambda reads clauses");
+    }
+    factoryBudget -= cost + inputCount;
+
+    // Materialize ASTs in the caller context before switching variable/cursor
+    // environments. Their runtime bindings remain creator-first, then arguments.
+    var inputs = new List<(IVariable Variable, AstTerm Value)>(inputCount);
+    for (var i = 0; i < call.Args.Count; i++) {
+      if (!call.Function.Ins[i].IsGhost) {
+        inputs.Add((call.Function.Ins[i], Expr(call.Args[i])));
+      }
+    }
+    for (var i = 0; i < apply.Args.Count; i++) {
+      inputs.Add((lambda.BoundVars[i], Expr(apply.Args[i])));
+    }
+    var callerVariables = variables;
+    var callerSequence = sequenceCursor;
+    var callerScalar = scalarCallCursor;
+    variables = new Dictionary<IVariable, string>(ReferenceEqualityComparer.Instance);
+    sequenceCursor = null;
+    scalarCallCursor = null;
+    activeFactories.Add(call.Function);
+    try {
+      var bindings = new List<AstTerm>(inputCount + 2);
+      var names = new AstTerm[inputCount];
+      for (var i = 0; i < inputs.Count; i++) {
+        names[i] = Variable(inputs[i].Variable);
+        bindings.Add(Ast.Call("=", names[i], inputs[i].Value));
+      }
+      if (names.Length != 0) {
+        bindings.Add(Use(names));
+      }
+      bindings.Add(Expr(lambda.Body));
+      return Ast.Block(bindings);
+    } finally {
+      activeFactories.Remove(call.Function);
+      variables = callerVariables;
+      sequenceCursor = callerSequence;
+      scalarCallCursor = callerScalar;
+    }
+  }
+
+  private static int FactoryBodyCost(Expression expression, int limit) {
+    if (limit <= 0) {
+      return -1;
+    }
+    expression = SequenceRecursion.Resolve(expression);
+    // Relocating a nested lambda could change the identity of an escaping
+    // native function. Keep its original maker and code location instead.
+    if (expression is LambdaExpr) {
+      return -1;
+    }
+    var cost = 1;
+    foreach (var child in expression.SubExpressions) {
+      var childCost = FactoryBodyCost(child, limit - cost);
+      if (childCost < 0) {
+        return -1;
+      }
+      cost += childCost;
+    }
+    return cost;
+  }
+
   private AstTerm Expr(Expression expression) {
     CheckType(expression.Type, expression);
     // Datatype update has a distinct compiled desugaring that erases ghost components.
@@ -436,7 +527,7 @@ internal sealed class ElixirEmitter(DafnyProgram program, bool allowExterns = fa
         var parameters = lambda.BoundVars.Select(Variable).ToList();
         return Lambda(parameters, Ast.Block([Use(parameters), Expr(lambda.Body)]));
       case ApplyExpr apply:
-        return Ast.Invoke(Expr(apply.Function), apply.Args.Select(Expr));
+        return FactoryApplication(apply) ?? Ast.Invoke(Expr(apply.Function), apply.Args.Select(Expr));
       case DatatypeValue value:
         if (value.Ctor == null || value.Ctor.EnclosingDatatype is not IndDatatypeDecl datatype || !datatypes.Contains(datatype)) {
           throw Fail(value, "constructor outside the supported inductive datatypes");

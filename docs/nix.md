@@ -71,10 +71,12 @@ compiler, Python/Elixir execution, native interoperability, structural sequence
 map/filter behavior and reductions-scaling checks, scalar suffix-cursor
 regressions (`tests/check_scalar_traversal.py`), the checked
 [tuple-slicing gate](development.md#checked-tuple-slicing), state-carrying
-map/filter cursor regressions (`tests/check_stateful.py`) and all twenty
-[paired Mix projects](../examples/paired/README.md). Targeted filter/state gates
-also run as `nix develop --command python3 tests/check_filters.py` and
-`nix develop --command python3 tests/check_stateful.py`. They use the same
+map/filter cursor regressions (`tests/check_stateful.py`), the factory-application
+gate (`tests/check_factory_apply.py`, including the call-heavy source exercise)
+and all twenty [paired Mix projects](../examples/paired/README.md). Targeted
+gates run as `nix develop --command python3 tests/check_filters.py`,
+`nix develop --command python3 tests/check_stateful.py` and
+`nix develop --command python3 tests/check_factory_apply.py`. They use the same
 toolchain as `devShells.x86_64-linux.default`. The build runs in a
 writable clean source copy with temporary home, .NET CLI and NuGet cache
 locations. Local `bin`, `obj`, `generated`, `__pycache__`, `.tools` and `.git`

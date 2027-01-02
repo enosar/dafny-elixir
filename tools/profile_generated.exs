@@ -158,7 +158,54 @@ metadata = %{modules: length(modules), exported_df_functions: Enum.reduce(module
   n + Enum.count(module.module_info(:exports), fn {name, _} -> String.starts_with?(Atom.to_string(name), "df_") end)
 end), module_names: Enum.map(modules, &Atom.to_string/1)}
 
-rows = if workload == "eligibility" do
+rows = if workload == "call_heavy" do
+  corpus = payload |> File.read!() |> JSON.decode!() |> Map.fetch!("call_heavy")
+  target = String.to_existing_atom("Elixir.DafnyElixir.M_CallHeavy")
+  prepare = fn row ->
+    input = row["input"]
+    %{spec: row, values: List.to_tuple(input["values"]), seed: input["seed"], start: input["start"],
+      expected: row["expected"] |> Enum.map(&List.to_tuple/1) |> List.to_tuple()}
+  end
+  cases = Enum.map(corpus["cases"], prepare)
+  untimed = Enum.map(corpus["untimed_cases"], prepare)
+  # All conversions, inputs and expected full intermediate/final outputs are
+  # prepared outside the generated operation and outside instrumented workers.
+  Enum.each(cases ++ untimed, fn row ->
+    GeneratedProfile.check!(target.df_Run(row.values, row.seed, row.start), row.expected)
+  end)
+  selected = if mode == "profile", do: Enum.filter(cases, &(tuple_size(&1.values) == 2048)), else: cases
+  call_modules = Enum.filter(modules, &String.starts_with?(Atom.to_string(&1), "Elixir.DafnyElixir.M_CallHeavy"))
+  call_exports = Enum.reduce(call_modules, 0, fn module, count ->
+    count + Enum.count(module.module_info(:exports), fn {name, _} ->
+      String.starts_with?(Atom.to_string(name), "df_")
+    end)
+  end)
+  for row <- selected do
+    size = tuple_size(row.values)
+    values = row.values
+    seed = row.seed
+    start = row.start
+    operation = fn -> target.df_Run(values, seed, start) end
+    result = GeneratedProfile.execute(mode, operation, row.expected, 8)
+    timed_operations = result.repetitions * Map.get(result, :trials, 1)
+    Map.merge(result, %{workload: "call_heavy", target: corpus["target"], abi: corpus["abi"],
+      case_key: row.spec["key"], input: row.spec["input"], expected_output: row.spec["expected"],
+      input_formula: row.spec["input_formula"], stages: corpus["stages"], routing: corpus["routing"],
+      bias: corpus["bias"], summary: corpus["summary"], oracle: corpus["oracle"],
+      size: size, passes: 2, stages_per_lane: 12, invocations_per_operation: 1,
+      elements_per_operation: size, processed_pass_elements_per_operation: 2 * size,
+      source_module_count: 8, source_exported_functions: 89,
+      generated_module_count: length(call_modules), generated_exported_df_functions: call_exports,
+      generated_module_names: Enum.map(call_modules, &Atom.to_string/1),
+      logical_call_volume_per_operation: %{lane_runs: 2 * size, stage_exports: 24 * size,
+        immediately_applied_literal_factory_calls: 27 * size},
+      timed_invocations: timed_operations, timed_elements: size * timed_operations,
+      timed_stage_export_calls: 24 * size * timed_operations,
+      timed_immediately_applied_literal_factory_calls: 27 * size * timed_operations,
+      untimed_oracle_keys: Enum.map(cases ++ untimed, & &1.spec["key"])})
+  end
+else
+if workload == "eligibility" do
   # Independent untimed domain edges, including arbitrary-precision signed scores.
   huge = Integer.pow(10, 80)
   for {scores, threshold, start} <- [{[], 0, 0}, {[-huge, -1, 0, huge], -1, huge}] do
@@ -190,6 +237,7 @@ else
     invocations_per_operation: length(cases), elements_per_operation: corpus["elements_per_operation"],
     timed_invocations: length(cases) * result.repetitions * Map.get(result, :trials, 1),
     timed_elements: corpus["elements_per_operation"] * result.repetitions * Map.get(result, :trials, 1)})]
+end
 end
 
 IO.puts(JSON.encode!(%{environment: %{elixir: System.version(), otp: System.otp_release(),
