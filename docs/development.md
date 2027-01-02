@@ -622,6 +622,123 @@ maker calls still dispatch normally. Trace counts and stack frames are not stabl
 contracts. The comparison assumes one fixed source program, not mixed-version
 hot-code equivalence.
 
+## Native collection representations and recursion
+
+The public data ABI is deliberate: Dafny sequences are immutable tuples,
+inductive datatypes are tagged tuples, and recognized sequence traversals use
+private native list builders. Native lists/maps/keyword lists are available at
+explicit Elixir boundaries; **Dafny map/set types are not lowered**. JSON schema
+maps and the small operation lookup maps in adapters are not generated domain
+indexes. Replacing tagged records with maps or sequences with lists would change
+constructor identity, ordering, indexing, equality and every native caller.
+Keyword lists also retain order/duplicate-key semantics that ordinary maps do not.
+
+`--workloads collections` profiles actual generated concat/window/membership/
+reverse exports and the existing `BatchAdmission.Flags` linked-datatype collector.
+`--workloads collections_native` is a separately labeled representation study,
+not a compiler optimization claim. Both reuse the exact-output and separate
+profiling/untraced measurement engine. The native study includes sizes 32 and 33
+around BEAM's small-map boundary, but that boundary alone predicts no speedup.
+
+At generator `afc69b105e37e7dd199b4ed9308a04099547054b`, these local seven-worker
+medians show why each operation needs its own representation decision:
+
+| Native study operation | Representation/path | Median µs |
+|---|---|---:|
+| Five known-position reads, 2048 values | Tuple + checked indexing | 0.128 |
+| Five known-position reads, 2048 values | List + `Enum.at` | 13.056 |
+| Five known-position reads, 2048 values | Map + `Map.fetch!` | 0.174 |
+| Build 2048 values and return ordered tuple | List cons/reverse/materialize | 58.750 |
+| Build 2048 values and return ordered tuple | Incremental tuple growth | 2079.522 |
+| Build 2048 values and return ordered tuple | Map put/ordered materialize | 737.275 |
+| 32 ordered membership queries, 2048 members | Generated sequence scan | 190.536 |
+| 32 ordered membership queries, 2048 members | Fresh MapSet/indexed queries | 359.913 |
+
+Read-only structures are prepared outside their clocks. Builder rows include
+all accumulation and ordered tuple materialization. The MapSet row includes
+fresh index construction and tuple-to-list conversion on **every** invocation;
+it lost to scanning on this dataset. There is no hidden persistent cache. These
+are valid integer-domain representation probes, not new Dafny map support,
+allocation-byte measurements or application-wide latency estimates.
+
+The recursive collector profile exposed a concrete generated-code problem:
+32 calls to actual `BatchAdmission.Flags` over 2048 linked nodes made 131,008
+`tuple_to_list` and 65,504 `list_to_tuple` calls, accounting for 91.19% of
+instrumented self attribution. The ADT tail itself is a cheap tuple-field
+reference; repeatedly concatenating singleton output tuples is the quadratic
+work. The datatype-to-sequence lowering targets that construction while retaining
+the actual input nodes and public tuple result.
+
+Other measured opportunities remain separate: ranking's insertion/suffix copying
+must retain stable tie order; ordinary recursive reverse still copies; singleton
+concat could use native tuple BIF fast paths; repeated membership only warrants an
+index when its build cost amortizes. Adapter validation/conversion fusion must not
+run generated policy on invalid input or reorder callbacks. Fixed-size schema
+maps and the three-entry command lookup have no demonstrated indexing problem.
+
+```sh
+nix develop --command python3 tools/profile_generated.py --workloads collections
+nix develop --command python3 tools/profile_generated.py --workloads collections_native
+```
+
+### Datatype collector lowering
+
+The matcher in `DatatypeRecursion.cs` recognizes a runtime match on an inductive
+datatype argument, with `[]` terminals and `[head] + self(nextField, ...)` steps.
+It follows exact constructor-field aliases introduced by Dafny's match flattening;
+their original let scopes are emitted, not substituted into callback expressions.
+Other arguments may change and may inspect/capture the actual current node.
+Each head is bound once before recursive arguments are evaluated in source order.
+Only the selected clause runs. The private tail-recursive kernel accumulates
+native cons cells and reverses/materializes one public tuple on termination.
+No arbitrary recursive call is redirected to an accumulator entry point.
+
+Multihead output, reversed concatenation, indirect next-node transformations,
+extra-work lets and self calls inside heads/updated arguments fall back to ordinary
+emission. Ghost fields/formals remain erased. Public runtime arity 254 fits one
+extra accumulator argument; arity 255 retains ordinary emission.
+
+| Actual generated operation | Before µs | After µs | Observed ratio |
+|---|---:|---:|---:|
+| `Flags`, 128 linked nodes | 79.739 | 1.852 | 43.05× |
+| `Flags`, 512 linked nodes | 1060.140 | 9.449 | 112.19× |
+| `Flags`, 2048 linked nodes | 15186.555 | 31.011 | 489.71× |
+| Whole `Sample.evaluate/1` batch, 12 inputs / 452 elements | 723.139 | 355.353 | 2.03× |
+| Untargeted recursive reverse, 2048 values | 103285.844 | 133076.070 | 0.78×; not improved |
+
+The before compiler is the revision above; the after compiler adds this lowering.
+Both runs use the invoking worktree's same profiler/corpus. Collection corpus
+SHA-256 is `c8c142935e7814dda1829057ed967a3b259c3b53cdaa84d8af6dc2f3ecb29a1b`;
+whole-application corpus is
+`2c45d3b7dacf8b846fe9e15dbb3192df9e5b72353b7dad726b46428662700839`.
+Generated collection source changes from 57,807 bytes / 2340 lines to
+58,459 bytes / 2374 lines. The profile's 32 direct `Flags` invocations now make
+zero tuple-to-list/concat calls and only 32 list-to-tuple calls, versus
+131,008/65,536/65,504 before. Median per-call reductions at 2048 nodes fall from
+96,425 to 2160. Whole-application reductions fall only 7.41%; `Admit` still copies
+sequence suffixes. **The 490× collector result is not a 490× application claim.**
+Untargeted/native control timings vary materially; the reverse control is slower
+in this run. These are local observations, not universal latency guarantees or
+evidence that any untargeted primitive improved.
+
+`tests/check_datatype_collectors.py` compares 83 independent expected results
+with official Dafny Python and native Elixir results. Native checks cover
+constructor/ghost ABI, generic and arbitrary-integer values, selected/early-stop
+clauses, opaque callback order, old-state/current-node identity, deferred/reused
+closures, malformed tags/arities/tails, exceptions/throws and ordinary fallback
+effects (including extra-work lets and recursive state arguments). It also checks
+254/255-argument boundaries, four false-contract/unsupported-publication failures,
+and direct-native-ADT reductions: 2315 at 128 nodes versus 9201 at 512, with
+16 invocations and nine fresh workers per size. Input-chain construction is
+outside that reductions interval. Neither wall-clock thresholds nor generated
+source layout are permanent test assertions.
+
+Like the existing sequence/factory kernels, this optimization assumes one fixed
+compiled unit. Independently replacing the public recursive function between
+nodes, or observing exact per-node public trace/stack shape, is not an equivalence
+guarantee. Public values, call order, returned functions and ordinary error classes
+remain the tested boundary; source verification is not a proof of the compiler.
+
 ## What is proved
 
 Dafny proves contracts about the **Dafny source**, assuming its preconditions and

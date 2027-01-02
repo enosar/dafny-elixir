@@ -143,20 +143,169 @@ def call_heavy_corpus():
                         "alternating sum of second pass, starting positive"]}
 
 
+def collections_values(size):
+    return [((37 * index + 11 * size) % 257) - 128 for index in range(size)]
+
+
+def collections_case(key, operation, values, *, right=None, first=0, limit=None,
+                     value=-131, queries=None, profile=False):
+    """Full integer/list oracle, independent of generated code and native alternatives."""
+    right = [] if right is None else right
+    queries = [] if queries is None else queries
+    limit = len(values) if limit is None else limit
+    if operation == "concat":
+        expected = [*values, *right]
+    elif operation == "prepend":
+        expected = [value, *values]
+    elif operation == "append":
+        expected = [*values, value]
+    elif operation in ("window", "tail"):
+        expected = values[first:limit] if operation == "window" else values[first:]
+    elif operation == "reverse":
+        expected = list(reversed(values))
+    elif operation == "contains":
+        expected = value in values
+    elif operation == "membership":
+        expected = [query in values for query in queries]
+    elif operation in ("build", "flags"):
+        expected = queries.copy() if operation == "flags" else values.copy()
+    elif operation == "read":
+        expected = [values[position] for position in queries]
+    else:
+        raise ToolError(f"Unknown collection oracle operation: {operation}")
+    encoded = json.dumps(expected, separators=(",", ":")).encode()
+    return {"key": key, "operation": operation, "values": values, "right": right,
+            "first": first, "limit": limit, "value": value, "queries": queries,
+            "profile": profile, "expected": expected,
+            "expected_sha256": hashlib.sha256(encoded).hexdigest()}
+
+
+def collections_queries(values):
+    return [values[(17 * index) % len(values)] if index % 2 == 0 else 1000 + index
+            for index in range(32)]
+
+
+def collections_corpus(native=False):
+    cases = []
+    if native:
+        for size in (32, 33, 2048):
+            values = collections_values(size)
+            positions = [0, size // 2, size - 1, size // 2, 0]
+            cases.extend([
+                collections_case(f"read_{size}", "read", values, queries=positions,
+                                 profile=size == 2048),
+                collections_case(f"build_{size}", "build", values, profile=size == 2048),
+            ])
+            if size != 32:
+                cases.append(collections_case(f"membership_{size}", "membership", values,
+                                             queries=collections_queries(values),
+                                             profile=size == 2048))
+    else:
+        for size in (8, 16, 32, 64, 128, 2048):
+            values = collections_values(size)
+            profiled = size == 2048
+            cases.extend([
+                collections_case(f"narrow_{size}", "window", values, first=size // 3,
+                                 limit=size // 3 + 3, profile=profiled),
+                collections_case(f"half_{size}", "window", values, first=size // 4,
+                                 limit=size // 4 + size // 2, profile=profiled),
+                collections_case(f"tail_{size}", "tail", values, first=size - 3,
+                                 profile=profiled),
+                collections_case(f"singleton_left_{size}", "prepend", values,
+                                 profile=profiled),
+                collections_case(f"singleton_right_{size}", "append", values,
+                                 profile=profiled),
+                collections_case(f"balanced_{size}", "concat", values,
+                                 right=list(reversed(values)), profile=profiled),
+            ])
+        for count in (63, 64):
+            cases.append(collections_case(f"window_count_{count}_128", "window",
+                                         collections_values(128), first=1, limit=1 + count,
+                                         profile=True))
+        for size in (128, 2048):
+            cases.append(collections_case(f"recursive_reverse_{size}", "reverse",
+                                         collections_values(size), profile=size == 128))
+        for size in (128, 2048):
+            values = collections_values(size)
+            cases.append(collections_case(f"membership_{size}", "membership", values,
+                                         queries=collections_queries(values),
+                                         profile=size == 2048))
+        for size in (128, 512, 2048):
+            row = collections_case(f"batch_flags_{size}", "flags",
+                                   [(13 * index) % 97 for index in range(size)],
+                                   queries=[(7 * index + 3) % 11 < 6 for index in range(size)],
+                                   profile=size == 2048)
+            row["input_formula"] = "Decision.Item(cost=(13*i) mod 97, accepted=((7*i+3) mod 11 < 6), next), i=0..n-1; terminal Decision.Done(17)"
+            cases.append(row)
+    huge = 10**80
+    edges = []
+    for key, values in (("empty", []), ("singleton", [-1]),
+                        ("signed_bignum", [-huge, -1, 0, 1, huge + 3, -1])):
+        if native:
+            edges.extend([
+                collections_case(f"{key}_build", "build", values),
+                collections_case(f"{key}_read", "read", values,
+                                 queries=[0, len(values) - 1, 0] if values else []),
+                collections_case(f"{key}_membership", "membership", values,
+                                 queries=[-huge, -1, 0, huge + 3, huge + 4]),
+            ])
+        else:
+            for operation in ("concat", "prepend", "append", "window", "tail", "reverse"):
+                edges.append(collections_case(f"{key}_{operation}", operation, values,
+                                              value=huge + 3))
+            edges.extend([
+                collections_case(f"{key}_right_identity", "concat", [], right=values),
+                collections_case(f"{key}_empty_window", "window", values,
+                                 first=len(values), limit=len(values)),
+                collections_case(f"{key}_empty_tail", "tail", values, first=len(values)),
+                collections_case(f"{key}_contains_hit", "contains", values, value=-1),
+                collections_case(f"{key}_contains_miss", "contains", values, value=huge + 4),
+                collections_case(f"{key}_membership", "membership", values,
+                                 queries=[-huge, -1, 0, huge + 3, huge + 4]),
+            ])
+    if not native:
+        for size in (0, 1):
+            edges.append(collections_case(f"batch_flags_edge_{size}", "flags",
+                                          [0] * size, queries=[True] * size))
+    return {
+        "cases": cases, "untimed_cases": edges,
+        "source_root": "examples/optimization/Collections.dfy",
+        "module": "DafnyElixir.M_Collections",
+        "abi": "generic type parameters erased; seq<T> is tuple; int is arbitrary-precision integer; bool is boolean",
+        "flags_target": "DafnyElixir.M_BatchAdmission.df_Flags/1",
+        "flags_abi": '{:"BatchAdmission.Decision.Item", cost_nat, accepted_bool, next} ending in {:"BatchAdmission.Decision.Done", 17}; complete chain constructed outside clock; Flags only (not Admit)',
+        "oracle": "independent Python full list/integer model; every complete result checked with strict Elixir equality before/after loops",
+        "input_formula": "values[i] = ((37*i + 11*n) mod 257) - 128; balanced right = reverse(values); singleton value = -131",
+        "query_formula": "32 queries: values[(17*j) mod n] for even j; 1000+j for odd j (16 hits, 16 misses)",
+        "expected_reporting": "complete expected outputs retained in corpus and checked; rows report SHA256 of compact Python JSON and result length, not duplicate large inputs/outputs",
+        "native_only": native,
+        "fairness": (
+            "Representation study only, not Dafny map/list support or compiler/application speedups. "
+            "Read tuples/lists/maps are prepared outside timing; build alternatives start from the same tuple "
+            "and include construction plus ordered tuple materialization; membership MapSet index is freshly "
+            "built inside every operation. No map iteration order is used. Integer-only domain, strict equality; "
+            "no float coercion, approximate equality, or claims for arbitrary ADTs."
+            if native else
+            "Actual generated exports only; tuple inputs prepared outside timing; all slicing/concatenation/"
+            "recursion and complete result materialization inside each operation. No native prototype baselines."
+        ),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", type=Path, default=ROOT)
     parser.add_argument("--label", default="candidate")
     parser.add_argument("--mode", choices=("profile", "measure", "both"), default="both")
     parser.add_argument("--workloads", nargs="+", default=["all"],
-                        help="Project names, eligibility, or call_heavy; all retains the original PR13 workloads")
+                        help="Project names, eligibility, call_heavy, collections, or collections_native; all retains the original PR13 workloads")
     args = parser.parse_args()
     names = [name for arg in args.workloads for name in arg.split(",")]
     if "all" in names:
         if names != ["all"]:
             parser.error("all must be used alone")
         names = list(PROJECTS) + ["eligibility"]
-    unknown = set(names) - set(PROJECTS) - {"eligibility", "call_heavy"}
+    unknown = set(names) - set(PROJECTS) - {"eligibility", "call_heavy", "collections", "collections_native"}
     if unknown:
         parser.error("unknown workloads: " + ", ".join(sorted(unknown)))
     names = list(dict.fromkeys(names))
@@ -167,6 +316,9 @@ def main():
     data = corpus()
     if "call_heavy" in names:
         data["call_heavy"] = call_heavy_corpus()
+    for name in ("collections", "collections_native"):
+        if name in names:
+            data[name] = collections_corpus(native=name == "collections_native")
     canonical = json.dumps(data, sort_keys=True, separators=(",", ":"))
     report = {"schema_version": 1, "label": args.label, "repository": str(repository),
               "harness_repository": str(ROOT), "corpus_sha256": hashlib.sha256(canonical.encode()).hexdigest(),
@@ -187,6 +339,14 @@ def main():
             report["compiled_sources"] = list(map(str, sources))
             report["call_heavy"] = data["call_heavy"]
             report["method"]["operation"] += "; call_heavy calls generated Run/3 for both full retained passes and the summary, without host conversion in the loop"
+        selected_collections = [name for name in ("collections", "collections_native") if name in names]
+        if selected_collections:
+            sources.append(ROOT / "examples/optimization/Collections.dfy")
+            for name in selected_collections:
+                report[name] = {key: value for key, value in data[name].items()
+                                if key not in ("cases", "untimed_cases")}
+            report["compiled_sources"] = list(map(str, sources))
+            report["method"]["operation"] += "; collections: one actual generated export; collections_native: explicitly labeled representation-only alternatives, not application/compiler wins"
         print(run([sys.executable, str(repository / "tools/compile.py"), *map(str, sources), "--output", str(generated)], cwd=repository), end="", file=sys.stderr)
         print(run([elixirc, "--warnings-as-errors", "-o", str(beams), str(generated)], cwd=repository), end="", file=sys.stderr)
         raw = generated.read_bytes()

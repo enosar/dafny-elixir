@@ -149,6 +149,159 @@ defmodule GeneratedProfile do
   end
 end
 
+defmodule GeneratedCollectionsProfile do
+  def indices(0), do: []
+  def indices(size), do: 0..(size - 1)
+
+  def expected(row) do
+    if is_list(row["expected"]), do: List.to_tuple(row["expected"]), else: row["expected"]
+  end
+
+  def generated(row) do
+    target = String.to_existing_atom("Elixir.DafnyElixir.M_Collections")
+    values = List.to_tuple(row["values"])
+    right = List.to_tuple(row["right"])
+    queries = List.to_tuple(row["queries"])
+    first = row["first"]
+    limit = row["limit"]
+    value = row["value"]
+    {operation, export} = case row["operation"] do
+      "concat" -> {fn -> target.df_Concat(values, right) end, "Concat/2"}
+      "prepend" -> {fn -> target.df_Prepend(value, values) end, "Prepend/2"}
+      "append" -> {fn -> target.df_Append(values, value) end, "Append/2"}
+      "window" -> {fn -> target.df_Window(values, first, limit) end, "Window/3"}
+      "tail" -> {fn -> target.df_Tail(values, first) end, "Tail/2"}
+      "reverse" -> {fn -> target.df_Reverse(values) end, "Reverse/1"}
+      "contains" -> {fn -> target.df_Contains(values, value) end, "Contains/2"}
+      "membership" -> {fn -> target.df_ContainsEach(values, queries) end, "ContainsEach/2"}
+      "flags" ->
+        # Constructor tag and field order are the actual public generated ADT ABI.
+        # Preparation is outside workers, profiling and timing; never call Admit.
+        chain = Enum.zip(row["values"], row["queries"]) |> Enum.reverse()
+          |> Enum.reduce({:"BatchAdmission.Decision.Done", 17}, fn {cost, accepted}, next ->
+            {:"BatchAdmission.Decision.Item", cost, accepted, next}
+          end)
+        {fn -> DafnyElixir.M_BatchAdmission.df_Flags(chain) end, "Flags/1"}
+    end
+    module = if row["operation"] == "flags",
+      do: DafnyElixir.M_BatchAdmission, else: target
+    [%{operation: operation, target: "#{inspect(module)}.df_#{export}",
+       variant: "actual_generated", category: "actual_generated_export",
+       input_preparation: "tuple inputs or complete Decision chain constructed outside clock",
+       expected: expected(row), spec: row}]
+  end
+
+  def native(row) do
+    values = List.to_tuple(row["values"])
+    size = tuple_size(values)
+    positions = row["queries"]
+    queries = List.to_tuple(positions)
+    variants = case row["operation"] do
+      "read" ->
+        list = Tuple.to_list(values)
+        map = Map.new(indices(size), fn index -> {index, elem(values, index)} end)
+        [
+          {"tuple_index", fn ->
+            positions |> Enum.map(&elem(values, &1)) |> List.to_tuple()
+          end},
+          {"list_enum_at", fn ->
+            positions |> Enum.map(&Enum.at(list, &1)) |> List.to_tuple()
+          end},
+          {"map_fetch", fn ->
+            positions |> Enum.map(&Map.fetch!(map, &1)) |> List.to_tuple()
+          end}
+        ]
+      "build" ->
+        [
+          {"list_cons_reverse_materialize", fn ->
+            indices(size) |> Enum.reduce([], fn index, acc -> [elem(values, index) | acc] end)
+            |> Enum.reverse() |> List.to_tuple()
+          end},
+          {"incremental_tuple_growth", fn ->
+            Enum.reduce(indices(size), {}, fn index, acc -> :erlang.append_element(acc, elem(values, index)) end)
+          end},
+          {"map_put_ordered_materialize", fn ->
+            map = Enum.reduce(indices(size), %{}, fn index, acc ->
+              Map.put(acc, index, elem(values, index))
+            end)
+            indices(size) |> Enum.map(&Map.fetch!(map, &1)) |> List.to_tuple()
+          end}
+        ]
+      "membership" ->
+        target = String.to_existing_atom("Elixir.DafnyElixir.M_Collections")
+        [
+          {"generated_seq_contains_each", fn -> target.df_ContainsEach(values, queries) end},
+          {"fresh_mapset_index_and_ordered_queries", fn ->
+            index = values |> Tuple.to_list() |> MapSet.new()
+            positions |> Enum.map(&MapSet.member?(index, &1)) |> List.to_tuple()
+          end}
+        ]
+    end
+    preparation = case row["operation"] do
+      "read" -> "REPRESENTATION-ONLY READ: tuple/list/map already built outside clock; five known-position reads and output tuple inside clock (edge positions may differ)"
+      "build" -> "same source tuple outside clock; ALL accumulator construction and ordered full tuple materialization inside each operation"
+      "membership" -> "source tuple and ordered queries outside clock; fresh MapSet construction including Tuple.to_list inside EVERY indexed operation"
+    end
+    for {variant, operation} <- variants do
+      %{operation: operation, target: "representation_study:#{variant}",
+        variant: variant, category: "native_representation_only_not_compiler_win",
+        input_preparation: preparation, expected: expected(row), spec: row}
+    end
+  end
+
+  def rows(mode, corpus, modules) do
+    prepare = if corpus["native_only"], do: &native/1, else: &generated/1
+    cases = Enum.flat_map(corpus["cases"], prepare)
+    untimed = Enum.flat_map(corpus["untimed_cases"], prepare)
+    Enum.each(cases ++ untimed, fn row ->
+      GeneratedProfile.check!(row.operation.(), row.expected)
+    end)
+    selected = if mode == "profile", do: Enum.filter(cases, & &1.spec["profile"]), else: cases
+    relevant_modules = Enum.filter(modules, fn module ->
+      module in [DafnyElixir.M_Collections, DafnyElixir.M_BatchAdmission]
+    end)
+    functions = Enum.reduce(relevant_modules, 0, fn module, count ->
+      count + Enum.count(module.module_info(:exports), fn {name, _} ->
+        String.starts_with?(Atom.to_string(name), "df_")
+      end)
+    end)
+    for row <- selected do
+      spec = row.spec
+      repetitions = case spec["operation"] do
+        "reverse" -> 8
+        "flags" -> 32
+        "read" -> 512
+        _ -> 64
+      end
+      result = GeneratedProfile.execute(mode, row.operation, row.expected, repetitions)
+      timed_operations = result.repetitions * Map.get(result, :trials, 1)
+      Map.merge(result, %{case_key: spec["key"], operation: spec["operation"],
+        variant: row.variant, category: row.category, target: row.target,
+        input_preparation: row.input_preparation, oracle: corpus["oracle"],
+        fairness: corpus["fairness"],
+        abi: if(spec["operation"] == "flags", do: corpus["flags_abi"], else: corpus["abi"]),
+        input_formula: Map.get(spec, "input_formula", corpus["input_formula"]),
+        query_formula: case spec["operation"] do
+          "read" -> "positions=[0,floor(n/2),n-1,floor(n/2),0]"
+          "flags" -> "accepted[i]=((7*i+3) mod 11 < 6); expected tuple has all n flags in chain order"
+          "membership" -> corpus["query_formula"]
+          _ -> nil
+        end,
+        size: length(spec["values"]), right_size: length(spec["right"]),
+        first: spec["first"], limit: spec["limit"], singleton_value: spec["value"],
+        window_count: spec["limit"] - spec["first"], queries_per_operation: length(spec["queries"]),
+        known_positions: if(spec["operation"] == "read", do: spec["queries"], else: nil),
+        expected_sha256: spec["expected_sha256"],
+        expected_length: if(is_tuple(row.expected), do: tuple_size(row.expected), else: nil),
+        expected_kind: if(is_tuple(row.expected), do: "full ordered tuple", else: "boolean"),
+        invocations_per_operation: 1, timed_invocations: timed_operations,
+        generated_module_names: Enum.map(relevant_modules, &Atom.to_string/1),
+        generated_exported_df_functions: functions,
+        untimed_oracle_keys: Enum.map(corpus["untimed_cases"], & &1["key"])})
+    end
+  end
+end
+
 modules = Path.wildcard(Path.join(beams, "*.beam")) |> Enum.map(fn path ->
   module = path |> Path.basename(".beam") |> String.to_atom()
   {:module, ^module} = Code.ensure_loaded(module)
@@ -158,7 +311,11 @@ metadata = %{modules: length(modules), exported_df_functions: Enum.reduce(module
   n + Enum.count(module.module_info(:exports), fn {name, _} -> String.starts_with?(Atom.to_string(name), "df_") end)
 end), module_names: Enum.map(modules, &Atom.to_string/1)}
 
-rows = if workload == "call_heavy" do
+rows = if workload in ["collections", "collections_native"] do
+  corpus = payload |> File.read!() |> JSON.decode!() |> Map.fetch!(workload)
+  GeneratedCollectionsProfile.rows(mode, corpus, modules)
+else
+if workload == "call_heavy" do
   corpus = payload |> File.read!() |> JSON.decode!() |> Map.fetch!("call_heavy")
   target = String.to_existing_atom("Elixir.DafnyElixir.M_CallHeavy")
   prepare = fn row ->
@@ -237,6 +394,7 @@ else
     invocations_per_operation: length(cases), elements_per_operation: corpus["elements_per_operation"],
     timed_invocations: length(cases) * result.repetitions * Map.get(result, :trials, 1),
     timed_elements: corpus["elements_per_operation"] * result.repetitions * Map.get(result, :trials, 1)})]
+end
 end
 end
 

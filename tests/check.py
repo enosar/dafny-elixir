@@ -26,6 +26,7 @@ from check_slices import run_slices
 from check_scalar_traversal import run_scalar_traversal
 from check_stateful import run_stateful
 from check_factory_apply import run_factory_apply
+from check_datatype_collectors import run_datatype_collectors
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
@@ -362,8 +363,9 @@ def main():
         run_filters(scratch, dafny)
         run_stateful(scratch, dafny)
         run_factory_apply(scratch, dafny)
+        run_datatype_collectors(scratch, dafny)
         run_projects(scratch)
-        print("PASS: base, staged AST/module/function/native integration, sequence/stateful cursors, factory application and paired-project checks")
+        print("PASS: base, staged AST/module/function/native integration, sequence/datatype collectors, factory application and paired-project checks")
         print("Verified source contracts and finite translation evidence; not compiler or database/I/O proofs.")
 
 
